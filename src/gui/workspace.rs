@@ -2345,7 +2345,7 @@ impl ZaloGuiApp {
                                                     .stroke(Stroke::new(1.0_f32, pal.border))
                                                     .rounding(Rounding::same(12.0));
                                                     let hist_response=ui.add(hist_btn);
-                                                    if std::env::var_os("CTDOZLITE_LAYOUT_TRACE").is_some()&&ui.clip_rect().contains(hist_response.rect.center()){
+                                                    if self.user_uin=="fixture-a"&&std::env::var_os("CTDOZLITE_LAYOUT_TRACE").is_some()&&ui.clip_rect().contains(hist_response.rect.center()){
                                                         ui.ctx().data_mut(|d|d.insert_temp(Id::new("layout_history_button"),hist_response.rect.center()));
                                                     }
                                                     if hist_response
@@ -2563,9 +2563,10 @@ impl ZaloGuiApp {
                         self.chat_scroll_anchor=next_anchor;
                         ctx.request_repaint();
                     }
-                    if std::env::var_os("CTDOZLITE_LAYOUT_TRACE").is_some(){
+                    if self.user_uin=="fixture-a"&&std::env::var_os("CTDOZLITE_LAYOUT_TRACE").is_some(){
                         let older_button=ctx.data(|d|d.get_temp::<Pos2>(Id::new("layout_history_button"))).map(|p|[p.x,p.y]);
-                        eprintln!("layout_trace {}",serde_json::json!({"offset":scroll.state.offset.y,"rendered":rendered_offset,"max":max_offset,"at_bottom":self.chat_at_bottom,"discard":ctx.will_discard(),"anchor_delta":anchor_delta,"limit":render_limit,"older_button":older_button,"scale":ctx.pixels_per_point()}));
+                        let anchor=self.chat_view_anchor.as_ref().map(|(_,id,y)|(id,y));
+                        eprintln!("layout_trace {}",serde_json::json!({"offset":scroll.state.offset.y,"rendered":rendered_offset,"max":max_offset,"at_bottom":self.chat_at_bottom,"discard":ctx.will_discard(),"anchor_delta":anchor_delta,"limit":render_limit,"older_button":older_button,"scale":ctx.pixels_per_point(),"anchor":anchor}));
                     }
                     #[cfg(debug_assertions)]
                     if self.user_uin=="fixture-a" && std::env::var_os("CTDOZLITE_LAYOUT_APPEND_FIXTURE").is_some(){
