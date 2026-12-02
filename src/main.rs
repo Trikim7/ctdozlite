@@ -276,6 +276,7 @@ async fn main() -> Result<()> {
 mod inline_video;
 
 mod phone_sync;
+mod phone_sync_v1;
 
 pub mod avatar;
 pub mod call_support;

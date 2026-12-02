@@ -833,7 +833,7 @@ dependencies = [
 
 [[package]]
 name = "ctdozlite"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -852,6 +852,7 @@ dependencies = [
  "image",
  "keyring",
  "md-5",
+ "openssl",
  "opus",
  "qrcode",
  "ratatui",

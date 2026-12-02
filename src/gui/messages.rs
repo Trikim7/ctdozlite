@@ -42,13 +42,16 @@ pub(super) fn render_sticker_widget(
         }
     }
 
-    if let Some(tex) = sticker_textures.get(&key) {
-        let edge = ui.available_width().clamp(1.0, 116.0);
-        ui.image((tex.id(), Vec2::splat(edge)));
-        true
-    } else {
-        false
+    if media_visible(ui){sticker_textures.mark_visible(&key);}
+    let edge=ui.available_width().clamp(1.0,116.0);
+    let (rect,response)=ui.allocate_exact_size(Vec2::splat(edge),Sense::click());
+    if let Some(tex)=sticker_textures.get(&key){
+        egui::Image::new(tex).fit_to_exact_size(Vec2::splat(edge)).paint_at(ui,rect);
+    }else{
+        ui.painter().text(rect.center(),egui::Align2::CENTER_CENTER,"Nhãn dán…",FontId::proportional(12.0),Color32::GRAY);
+        if response.clicked(){loading_stickers.remove(&key);}
     }
+    true
 }
 
 
@@ -960,6 +963,11 @@ pub(super) fn same_message_cluster(a: &ChatMessage, b: &ChatMessage) -> bool {
     true
 }
 
+fn photo_size(msg:&ChatMessage,max_width:f32)->Vec2{
+    let (w,h)=msg.media_size.map(|s|(s.width as f32,s.height as f32)).unwrap_or((220.0,160.0));
+    let scale=(max_width.clamp(1.0,270.0)/w).min(260.0/h).min(1.0);
+    Vec2::new((w*scale).max(1.0),(h*scale).max(1.0))
+}
 fn render_inline_video(ui:&mut egui::Ui,msg:&ChatMessage,max_width:f32,textures:&TextureCache,loading:&mut HashSet<String>)->Option<BubbleAction> {
     let Some(url)=msg.link_url.as_deref().filter(|url|!url.is_empty()) else {ui.label("[Video không còn đường dẫn tải]");return None;};
     let state=ui.ctx().data(|data|data.get_temp::<crate::inline_video::VideoUiState>(crate::inline_video::state_id())).unwrap_or_default();
@@ -972,9 +980,11 @@ fn render_inline_video(ui:&mut egui::Ui,msg:&ChatMessage,max_width:f32,textures:
         }
         key
     });
+    if media_visible(ui){textures.mark_visible(&video_key);if let Some(key)=&thumb_key{textures.mark_visible(key);}}
     let texture=if active {textures.get(&video_key)} else {None}.or_else(||thumb_key.as_ref().and_then(|key|textures.get(key)));
     let width = max_width.clamp(1.0, 360.0);
-    let size=Vec2::new(width,width*9.0/16.0);
+    let aspect=msg.media_size.map(|s|s.height as f32/s.width.max(1) as f32).unwrap_or(9.0/16.0).clamp(0.2,3.0);
+    let size=Vec2::new(width,width*aspect);
     let response=if let Some(texture)=texture {ui.add(egui::Image::new(texture).fit_to_exact_size(size).rounding(Rounding::same(8.0)).sense(Sense::click()))}
     else {let(rect,response)=ui.allocate_exact_size(size,Sense::click());ui.painter().rect_filled(rect,Rounding::same(8.0),Color32::from_rgb(25,28,34));ui.painter().text(rect.center(),egui::Align2::CENTER_CENTER,"Video",FontId::proportional(18.0),Color32::WHITE);response};
     let mut action=if response.clicked()&&!pending {Some(if active {BubbleAction::ToggleVideo} else {BubbleAction::PlayVideo{url:url.to_string()}})} else {None};
@@ -1044,6 +1054,7 @@ pub(super) fn render_message_body(
             .filter(|u| !u.is_empty())
         {
             let key = format!("thumb_{}", crate::crypto::md5_hex(thumb_url));
+            if media_visible(ui){sticker_textures.mark_visible(&key);}
             if media_visible(ui) && !sticker_textures.contains_key(&key) && loading_stickers.insert(key.clone()) {
                 if let Some(tx) = WORKER_TX.get() {
                     let _ = tx.send(WorkerCmd::FetchStickerImage {
@@ -1060,20 +1071,15 @@ pub(super) fn render_message_body(
                 .unwrap_or(trimmed_text)
                 .to_string();
             if let Some(tex) = sticker_textures.get(&key) {
-                let [tw, th] = tex.size();
-                let tw_f = (tw.max(1)) as f32;
-                let th_f = (th.max(1)) as f32;
-                let max_w = max_text_width.clamp(1.0, 270.0);
-                let max_h = 260.0_f32;
-                let scale = (max_w / tw_f).min(max_h / th_f).min(1.0);
-                let disp_w = (tw_f * scale).clamp(1.0, max_w);
-                let disp_h = (th_f * scale).clamp(1.0, max_h);
+                let size=photo_size(msg,max_text_width);
+                let (disp_w,disp_h)=(size.x,size.y);
                 let img = egui::Image::new(tex)
                     .fit_to_exact_size(Vec2::new(disp_w, disp_h))
                     .rounding(Rounding::same(12.0))
                     .sense(Sense::click());
-                let resp = ui
-                    .add(img)
+                let (rect,resp)=ui.allocate_exact_size(Vec2::new(disp_w,disp_h),Sense::click());
+                img.paint_at(ui,rect);
+                let resp = resp
                     .on_hover_cursor(CursorIcon::PointingHand)
                     .on_hover_text("Bấm để phóng to hình ảnh");
                 ui.painter().rect_stroke(
@@ -1119,46 +1125,13 @@ pub(super) fn render_message_body(
                 }
             } else {
                 let failed=ui.ctx().data(|data|data.get_temp::<HashSet<String>>(Id::new("failed_images"))).unwrap_or_default().contains(&key);
-                if failed {
-                    ui.label("Ảnh đã hết hạn hoặc không tải được");
-                    if ui.small_button("Thử tải ảnh lại").clicked() {
+                let size=photo_size(msg,max_text_width);
+                let (rect,resp)=ui.allocate_exact_size(size,Sense::click());
+                ui.painter().rect_filled(rect,Rounding::same(10.0),text_col.linear_multiply(0.08));
+                ui.painter().with_clip_rect(rect).text(rect.center(),egui::Align2::CENTER_CENTER,if failed{"Ảnh lỗi · bấm để thử lại"}else{"Đang tải ảnh…"},FontId::proportional(12.0),text_col);
+                if failed && resp.clicked(){
                         ui.ctx().data_mut(|data| {let mut set=data.get_temp::<HashSet<String>>(Id::new("failed_images")).unwrap_or_default();set.remove(&key);data.insert_temp(Id::new("failed_images"),set);});
                         if let Some(tx)=WORKER_TX.get(){let _=tx.send(WorkerCmd::FetchStickerImage {key:key.clone(),url:thumb_url.to_string()});}
-                    }
-                } else {ui.spinner();}
-                let ph_frame = egui::Frame::none()
-                    .fill(text_col.linear_multiply(0.08))
-                    .rounding(Rounding::same(10.0))
-                    .inner_margin(Margin::symmetric(12.0, 10.0))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            let (ir, _) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
-                            draw_icon_image(ui.painter(), ir.center(), 18.0, text_col);
-                            ui.label(
-                                RichText::new(&title_label)
-                                    .size(13.5)
-                                    .color(text_col)
-                                    .strong(),
-                            );
-                        });
-                    });
-                if ui
-                    .interact(
-                        ph_frame.response.rect,
-                        Id::new(("photo_ph_click", &msg.id, msg.ts)),
-                        Sense::click(),
-                    )
-                    .on_hover_cursor(CursorIcon::PointingHand)
-                    .on_hover_text("Bấm để xem hình ảnh")
-                    .clicked()
-                {
-                    body_action = Some(BubbleAction::OpenImagePopup {
-                        tex_key: key,
-                        full_url: open_target,
-                        title: title_label,
-                        sender: sender_label,
-                        time: msg.time.clone(),
-                    });
                 }
             }
             if let Some(cap) = msg.link_desc.as_deref().filter(|c| !c.trim().is_empty()) {
@@ -1277,6 +1250,7 @@ pub(super) fn render_message_body(
     // 2. Optional compact thumbnail directly inside the bubble (no nested card box)
     if let Some(thumb_url) = msg.link_thumb.as_deref().filter(|u| !u.is_empty()) {
         let key = format!("thumb_{}", crate::crypto::md5_hex(thumb_url));
+        if media_visible(ui){sticker_textures.mark_visible(&key);}
         if media_visible(ui) && !sticker_textures.contains_key(&key)
             && (thumb_url.starts_with("http://") || thumb_url.starts_with("https://"))
             && loading_stickers.insert(key.clone())
@@ -1289,26 +1263,25 @@ pub(super) fn render_message_body(
             }
         }
         if let Some(tex) = sticker_textures.get(&key) {
-            let [tw, th] = tex.size();
-            let aspect = if tw > 0 && th > 0 {
-                (th as f32 / tw as f32).clamp(0.45, 0.85)
-            } else {
-                0.56
-            };
             let thumb_w = max_text_width.min(260.0);
-            let img_h = (thumb_w * aspect).min(132.0);
+            let img_h = 132.0_f32.min(thumb_w);
             let img = egui::Image::new(tex)
                 .fit_to_exact_size(Vec2::new(thumb_w, img_h))
                 .rounding(Rounding::same(6.0))
                 .sense(Sense::click());
-            if ui
-                .add(img)
+            let(rect,response)=ui.allocate_exact_size(Vec2::new(thumb_w,img_h),Sense::click());
+            img.paint_at(ui,rect);
+            if response
                 .on_hover_cursor(CursorIcon::PointingHand)
                 .on_hover_text(&url)
                 .clicked()
             {
                 open_external_url(&url);
             }
+            ui.add_space(5.0);
+        }else{
+            let w=max_text_width.min(260.0);
+            ui.allocate_exact_size(Vec2::new(w,132.0_f32.min(w)),Sense::hover());
             ui.add_space(5.0);
         }
     }
@@ -1448,23 +1421,7 @@ pub(super) fn render_chat_bubble(
     } else if is_call_card {
         max_text_width.min(256.0)
     } else if is_photo_card {
-        let thumb_u = msg
-            .link_thumb
-            .as_deref()
-            .or(msg.link_url.as_deref())
-            .unwrap_or("");
-        let tkey = format!("thumb_{}", crate::crypto::md5_hex(thumb_u));
-        let photo_w = if let Some(tex) = sticker_textures.get(&tkey) {
-            let [tw, th] = tex.size();
-            let tw_f = (tw.max(1)) as f32;
-            let th_f = (th.max(1)) as f32;
-            let max_w = max_text_width.clamp(1.0, 270.0);
-            let max_h = 260.0_f32;
-            let scale = (max_w / tw_f).min(max_h / th_f).min(1.0);
-            (tw_f * scale).clamp(1.0, max_w).ceil()
-        } else {
-            220.0_f32.min(max_text_width)
-        };
+        let photo_w = photo_size(msg,max_text_width).x;
         if has_photo_caption {
             let cap_str = msg
                 .link_desc
@@ -1490,7 +1447,7 @@ pub(super) fn render_chat_bubble(
             .link_thumb
             .as_deref()
             .filter(|u| !u.is_empty())
-            .map(|u| sticker_textures.contains_key(&format!("thumb_{}", crate::crypto::md5_hex(u))))
+            .map(|_|true)
             .unwrap_or(false);
         if has_loaded_thumb {
             max_text_width.min(260.0)
@@ -2166,6 +2123,33 @@ pub(super) fn insert_clipboard_text(ctx:&egui::Context,thread_id:&str,text:&mut 
 
 #[cfg(test)] mod clipboard_text_tests {
     use super::*;
+    #[test]
+    fn media_rows_keep_geometry_when_pixels_arrive(){
+        let ctx=egui::Context::default();let mut textures=TextureCache::default();
+        let mut loading=HashSet::new();
+        for kind in ["photo","sticker","video"]{
+            let msg=ChatMessage{id:"fixture".into(),text:String::new(),link_src:Some(if kind=="photo"{"Hình ảnh Zalo"}else if kind=="video"{"Video Zalo"}else{""}.into()),link_thumb:Some("https://photo.zdn.vn/fixture.png".into()),link_url:Some("https://photo.zdn.vn/fixture.png".into()),sticker_id:if kind=="sticker"{Some(22)}else{None},media_size:Some(crate::chat::MediaSize{width:200,height:450}),..Default::default()};
+            let mut heights=Vec::new();
+            for loaded in [false,true,false]{
+                let key=if kind=="sticker"{"stk_0_22".into()}else{format!("thumb_{}",crate::crypto::md5_hex(msg.link_thumb.as_deref().unwrap()))};
+                if loaded{textures.insert(key,ctx.load_texture("pixels",egui::ColorImage::new([100,400],Color32::WHITE),TextureOptions::LINEAR));}
+                else{textures.remove(&key);}
+                let mut height=0.0;
+                let _=ctx.run(egui::RawInput{screen_rect:Some(Rect::from_min_size(Pos2::ZERO,Vec2::new(600.0,900.0))),..Default::default()},|ctx|{
+                    egui::CentralPanel::default().show(ctx,|ui|{
+                        let top=ui.next_widget_position().y;
+                        if !render_sticker_widget(ui,&msg,&textures,&mut loading){
+                            render_message_body(ui,&msg,"Fixture",&ThemePalette::dark(),false,270.0,&textures,&mut loading);
+                        }
+                        height=ui.next_widget_position().y-top;
+                    });
+                });
+                heights.push(height);
+            }
+            assert!((heights[0]-heights[1]).abs()<0.5,"{kind}: {heights:?}");
+            assert!((heights[1]-heights[2]).abs()<0.5,"{kind}: {heights:?}");
+        }
+    }
     #[test]
     fn file_bubbles_fit_a_narrow_chat_without_panicking() {
         let ctx=egui::Context::default();

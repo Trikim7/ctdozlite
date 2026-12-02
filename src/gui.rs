@@ -320,6 +320,9 @@ impl AppSettings {
 
 
 pub struct ZaloGuiApp {
+    chat_view_anchor:Option<(String,String,f32)>,
+    chat_at_bottom:bool,
+    chat_previous_count:(String,usize),
     staged_temps:HashMap<std::path::PathBuf,std::sync::Arc<tempfile::TempPath>>,
     attachment_sending:bool,
     seen_requests:HashMap<String,(String,std::time::Instant,bool)>,
@@ -627,6 +630,9 @@ impl ZaloGuiApp {
             pending_clipboard_image: None,
             unread_counts,
             document_id:0,
+            chat_view_anchor:None,
+            chat_at_bottom:true,
+            chat_previous_count:(String::new(),0),
             staged_temps:HashMap::new(),
             attachment_sending:false,
             seen_requests:HashMap::new(),
@@ -1338,6 +1344,7 @@ impl eframe::App for ZaloGuiApp {
         }
 
         ctx.input(|i| self.ime_state.update(&i.events));
+        self.sticker_textures.begin_frame();
         let retry=ctx.data(|d|d.get_temp::<std::time::Instant>(Id::new("image_retry_tick"))).is_none_or(|t|t.elapsed()>=Duration::from_secs(60));
         if retry{
             ctx.data_mut(|d|{
@@ -1431,6 +1438,10 @@ impl eframe::App for ZaloGuiApp {
                     if !self.history_sync_active && ui.small_button("Tải lại từ máy chủ").clicked() {
                         self.history_sync_active=true;
                         if let Some(tx)=WORKER_TX.get(){let _=tx.send(WorkerCmd::SyncHistory);}
+                    }
+                    if !self.history_sync_active && ui.small_button("Android V1").on_hover_text("Thử trực tiếp giao thức Android V1 khi đồng bộ tự động chưa lấy được lịch sử").clicked(){
+                        self.history_sync_active=true;
+                        if let Some(tx)=WORKER_TX.get(){let _=tx.send(WorkerCmd::SyncPhoneV1);}
                     }
                 });
             });

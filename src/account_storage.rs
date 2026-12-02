@@ -276,17 +276,29 @@ mod vault_cycle_tests {
                     assert!(crate::chat::load_threads_cache().is_empty());
                     save_history("history-b");
                 }
-                "perf-a" => {
+                "perf-a"|"layout-a" => {
                     let s=fixture("fixture-a");
                     s.save_to_file("session.json").unwrap();
                     bind_restored("fixture-a").unwrap();
-                    let messages=(0..2000).map(|i|crate::chat::ChatMessage {
+                    let mut messages:Vec<_>=(0..2000).map(|i|crate::chat::ChatMessage {
                         id:format!("fixture-message-{i}"),
                         sender:format!("Thành viên {}",i%12),
                         text:format!("Tin nhắn kiểm thử {i}: Nội dung giả dùng để đo hiệu suất hiển thị trong một hội thoại dài."),
                         time:"09:00".into(), ts:1700000000000+i*60000,
                         is_outgoing:i%3==0, ..Default::default()
                     }).collect();
+                    if phase=="layout-a"{
+                        let image_path=std::env::current_dir().unwrap().join("synthetic-photo.png");
+                        image::RgbaImage::from_pixel(500,800,image::Rgba([30,100,180,255])).save(&image_path).unwrap();
+                        for (i,m) in messages.iter_mut().enumerate(){
+                            if i%3==0{
+                                m.text="[Hình ảnh]".into();m.link_src=Some("Hình ảnh Zalo".into());
+                                m.link_thumb=Some(image_path.to_string_lossy().into_owned());
+                                m.link_url=m.link_thumb.clone();
+                                m.media_size=Some(crate::chat::MediaSize{width:500,height:800});
+                            }else if i%3==1{m.text="[Nhãn dán]".into();m.sticker_id=Some(22);m.sticker_cate_id=Some(0);}
+                        }
+                    }
                     crate::chat::save_threads_cache(&[crate::chat::Thread{
                         id:"fixture-history".into(),name:"Nhóm kiểm thử 2.000 tin".into(),
                         preview:"Lịch sử giả".into(),time:"09:00".into(),avatar:None,is_group:true,messages

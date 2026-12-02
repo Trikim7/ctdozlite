@@ -60,7 +60,7 @@ pub fn controls(value:&Value)->Vec<Value> {
     fn walk(value:&Value,depth:usize,output:&mut Vec<Value>) {
         if depth>12||output.len()>=4096 {return;}
         if let Some(act)=value.get("act").and_then(Value::as_str) {
-            if matches!(act,"transfer_after_login"|"transfer_status"|"upload_batch"|"transfer_error") {let mut control=value.clone();if let Some(raw)=control["data"].as_str(){if let Ok(data)=serde_json::from_str::<Value>(raw){control["data"]=data;}}output.push(control);return;}
+            if matches!(act,"transfer_after_login"|"transfer_status"|"upload_batch"|"transfer_error"|"syncmsg_info"|"user_confirm") {let mut control=value.clone();if let Some(raw)=control["data"].as_str(){if let Ok(data)=serde_json::from_str::<Value>(raw){control["data"]=data;}}output.push(control);return;}
         }
         match value {Value::Array(a)=>for v in a {walk(v,depth+1,output)},Value::Object(o)=>for v in o.values(){walk(v,depth+1,output)},Value::String(s) if s.len()<1024*1024&&(s.starts_with('{')||s.starts_with('['))=>{if let Ok(v)=serde_json::from_str::<Value>(s){walk(&v,depth+1,output)}},_=>{}}
     }
@@ -163,7 +163,18 @@ fn wire_message(message:&Value,own:&str,users:&HashMap<String,String>,names:&Has
         "quote":message.pointer("/meta/quote").cloned(),"mentions":message.pointer("/meta/mentionsList").cloned(),"property":message.pointer("/meta/property").cloned(),"ttl":message.pointer("/meta/ttl").cloned()}))
 }
 
-pub async fn run(s:Session,outbound:mpsc::UnboundedSender<SocketCommand>,mut events:broadcast::Receiver<WsEvent>,mut cancel:watch::Receiver<bool>,mut notify:impl FnMut(Update)+Send)->Result<String> {
+#[derive(Debug)]struct NoV2;
+impl std::fmt::Display for NoV2{fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result{f.write_str("Điện thoại chưa phản hồi V2")}}
+impl std::error::Error for NoV2{}
+pub async fn run(s:Session,outbound:mpsc::UnboundedSender<SocketCommand>,events:broadcast::Receiver<WsEvent>,cancel:watch::Receiver<bool>,mut notify:impl FnMut(Update)+Send)->Result<String>{
+    let v1_events=events.resubscribe();
+    let result=run_v2(s.clone(),outbound,events,cancel.clone(),&mut notify).await;
+    match result{
+        Err(e) if e.downcast_ref::<NoV2>().is_some()&&!*cancel.borrow()=>crate::phone_sync_v1::run(s,v1_events,cancel,&mut notify).await,
+        result=>result,
+    }
+}
+async fn run_v2(s:Session,outbound:mpsc::UnboundedSender<SocketCommand>,mut events:broadcast::Receiver<WsEvent>,mut cancel:watch::Receiver<bool>,mut notify:impl FnMut(Update)+Send)->Result<String> {
     ensure!(s.login.is_some(),"Cần đăng nhập trước khi đồng bộ điện thoại");
     notify(Update::Status("Đang chuẩn bị bộ giải mã và danh sách hội thoại Android…".into()));
     let mut bridge=tokio::select!{result=Bridge::start(&s)=>result?,_=cancel.changed()=>bail!("Đã dừng đồng bộ")};
@@ -195,10 +206,13 @@ async fn receive(s:&Session,outbound:&mpsc::UnboundedSender<SocketCommand>,event
     outbound.send(SocketCommand{cmd:590,data:json!({"reqId":req_id,"data":request})}).map_err(|_|anyhow!("Kết nối đồng bộ đã đóng"))?;
     let result=async {
         let mut pending=Vec::<Value>::new();let mut queued=HashSet::new();let mut seen=HashSet::new();let mut expected=None;let mut has_metadata=false;let mut chunks=Vec::new();let mut message_count=0usize;
+        let mut phone_responded=false;
+        let probe=tokio::time::Instant::now()+Duration::from_secs(10);
         let mut last_event=tokio::time::Instant::now();let mut wakeup=tokio::time::interval(Duration::from_secs(30));wakeup.tick().await;
         loop {
             if *cancel.borrow(){bail!("Đã dừng đồng bộ; các tin đã nhận được giữ lại");}
             let event=tokio::select! {
+                _=tokio::time::sleep_until(probe),if kind=="conversation"&&!phone_responded=>return Err(anyhow::Error::new(NoV2)),
                 changed=cancel.changed()=>{let _=changed;bail!("Đã dừng đồng bộ; các tin đã nhận được giữ lại");},
                 _=tokio::time::sleep_until(last_event+Duration::from_secs(180))=>bail!("Chưa nhận dữ liệu từ điện thoại. Mở Zalo Android, giữ mạng hoạt động rồi thử đồng bộ lại."),
                 _=wakeup.tick()=>{let _=outbound.send(SocketCommand{cmd:592,data:json!({"reqId":format!("wake_{}",crate::login::unix_now()),"syncId":sync_id,"toDevice":0})});continue;},
@@ -212,6 +226,7 @@ async fn receive(s:&Session,outbound:&mpsc::UnboundedSender<SocketCommand>,event
             for control in controls(&event.payload) {
                 let data=&control["data"];let act=control["act"].as_str().unwrap_or("");
                 if data["syncId"].as_str()!=Some(&sync_id){continue;}
+                phone_responded=true;
                 last_event=tokio::time::Instant::now();
                 match act {
                     "transfer_status"=>match data["status"].as_i64().unwrap_or(0) {

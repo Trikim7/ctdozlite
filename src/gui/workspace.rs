@@ -1475,6 +1475,11 @@ impl ZaloGuiApp {
                         self.chat_scroll_anchor=None;
                     }
                     let mut reveal_older=false;
+                    let count=self.threads.get(self.selected_thread_index).map(|t|t.messages.len()).unwrap_or(0);
+                    if self.chat_previous_count.0==thread_id&&!self.chat_at_bottom&&count>self.chat_previous_count.1{
+                        self.chat_render_window.1=self.chat_render_window.1.saturating_add(count-self.chat_previous_count.1);
+                    }
+                    self.chat_previous_count=(thread_id.clone(),count);
                     let render_limit=self.chat_render_window.1;
                     let restore_anchor=self.chat_scroll_anchor.take();
                     let mut next_anchor=None;
@@ -2294,12 +2299,18 @@ impl ZaloGuiApp {
                             - if self.send_error.is_some() { 50.0 } else { 0.0 }
                             - if has_retry { 28.0 } else { 0.0 }).max(24.0);
 
-                    egui::ScrollArea::vertical()
+                    let navigating=ctx.input(|i|i.smooth_scroll_delta.y.abs()>0.01||i.pointer.any_down()||i.key_pressed(Key::PageUp)||i.key_pressed(Key::PageDown)||i.key_pressed(Key::Home)||i.key_pressed(Key::End)||i.key_pressed(Key::ArrowUp)||i.key_pressed(Key::ArrowDown));
+                    let stable_anchor=self.chat_view_anchor.clone().filter(|(tid,_,_)|tid==&thread_id&&!self.chat_at_bottom&&!navigating&&restore_anchor.is_none());
+                    let mut next_view_anchor=None;
+                    let mut anchor_delta=None;
+                    let mut rendered_content_top=0.0;
+                    let scroll=egui::ScrollArea::vertical()
                         .id_salt(Id::new(("chat_scroll", &thread_id)))
                         .max_height(msg_area_height)
                         .auto_shrink([false, false])
                         .stick_to_bottom(restore_anchor.is_none())
                         .show(ui, |ui| {
+                            rendered_content_top=ui.min_rect().top();
                             egui::Frame::none()
                                 .inner_margin(Margin::symmetric(18.0, 12.0))
                                 .show(ui, |ui| {
@@ -2333,8 +2344,11 @@ impl ZaloGuiApp {
                                                     .fill(pal.bg_elevated)
                                                     .stroke(Stroke::new(1.0_f32, pal.border))
                                                     .rounding(Rounding::same(12.0));
-                                                    if ui
-                                                        .add(hist_btn)
+                                                    let hist_response=ui.add(hist_btn);
+                                                    if std::env::var_os("CTDOZLITE_LAYOUT_TRACE").is_some()&&ui.clip_rect().contains(hist_response.rect.center()){
+                                                        ui.ctx().data_mut(|d|d.insert_temp(Id::new("layout_history_button"),hist_response.rect.center()));
+                                                    }
+                                                    if hist_response
                                                         .on_hover_cursor(CursorIcon::PointingHand)
                                                         .on_hover_text(
                                                             "Hiển thị thêm tin đã lưu, sau đó tải thêm từ Zalo",
@@ -2457,6 +2471,7 @@ impl ZaloGuiApp {
                                                                         for (i,m) in row {
                                                                             let Some(url)=m.link_thumb.as_deref().or(m.link_url.as_deref()) else{continue;};
                                                                             let key=format!("thumb_{}",crate::crypto::md5_hex(url));
+                                                                            if media_visible(ui){self.sticker_textures.mark_visible(&key);}
                                                                             if media_visible(ui)&&!self.sticker_textures.contains_key(&key)&&self.loading_stickers.insert(key.clone()){
                                                                                 if let Some(tx)=WORKER_TX.get(){let _=tx.send(WorkerCmd::FetchStickerImage{key:key.clone(),url:url.into()});}
                                                                             }
@@ -2509,11 +2524,14 @@ impl ZaloGuiApp {
                                                 ) {
                                                     pending_action = Some((idx, action));
                                                 }
+                                                let row_bottom=ui.next_widget_position().y;
+                                                if row_bottom>ui.clip_rect().top()&&row_top<ui.clip_rect().bottom()&&next_view_anchor.is_none(){
+                                                    next_view_anchor=Some((thread_id.clone(),msg.id.clone(),row_top-ui.clip_rect().top()));
+                                                }
+                                                if let Some((_,id,y))=&stable_anchor{if id==&msg.id{anchor_delta=Some(row_top-ui.clip_rect().top()-*y);}}
                                                 if restore_anchor.as_deref()==Some(msg.id.as_str()) {
-                                                    ui.scroll_to_rect(Rect::from_min_max(
-                                                        Pos2::new(ui.min_rect().left(),row_top),
-                                                        Pos2::new(ui.min_rect().right(),ui.next_widget_position().y),
-                                                    ),Some(Align::TOP));
+                                                    let relative=self.chat_view_anchor.as_ref().filter(|(_,id,_)|id==&msg.id).map(|(_,_,y)|*y).unwrap_or(0.0);
+                                                    anchor_delta=Some(row_top-ui.clip_rect().top()-relative);
                                                 }
                                                 ui.add_space(if next_same_sender {
                                                     2.5
@@ -2525,10 +2543,41 @@ impl ZaloGuiApp {
                                     }
                                 });
                         });
+                    let max_offset=(scroll.content_size.y-scroll.inner_rect.height()).max(0.0);
+                    let rendered_offset=(scroll.inner_rect.top()-rendered_content_top).max(0.0);
+                    let mut correction=None;
+                    if let Some(delta)=anchor_delta.filter(|d|d.abs()>0.5){correction=Some((scroll.state.offset.y+delta).clamp(0.0,max_offset));}
+                    let bottom_now=(scroll.state.offset.y-max_offset).abs()<2.0;
+                    let stale_bottom=bottom_now&&(rendered_offset-max_offset).abs()>1.0;
+                    if self.chat_at_bottom&&!navigating&&restore_anchor.is_none()&&(!bottom_now||stale_bottom){correction=Some(max_offset);}
+                    if let Some(y)=correction.filter(|y|(scroll.state.offset.y-*y).abs()>0.5||stale_bottom){
+                        let mut state=scroll.state;state.offset.y=y;state.store(ctx,scroll.id);
+                        ctx.request_discard("preserve_chat_viewport");
+                    }else{
+                        self.chat_at_bottom=bottom_now;
+                        self.chat_view_anchor=next_view_anchor;
+                    }
                     if reveal_older || load_older_clicked {
+                        self.chat_at_bottom=false;
                         self.chat_render_window.1=self.chat_render_window.1.saturating_add(memory::CHAT_PAGE_SIZE);
                         self.chat_scroll_anchor=next_anchor;
                         ctx.request_repaint();
+                    }
+                    if std::env::var_os("CTDOZLITE_LAYOUT_TRACE").is_some(){
+                        let older_button=ctx.data(|d|d.get_temp::<Pos2>(Id::new("layout_history_button"))).map(|p|[p.x,p.y]);
+                        eprintln!("layout_trace {}",serde_json::json!({"offset":scroll.state.offset.y,"rendered":rendered_offset,"max":max_offset,"at_bottom":self.chat_at_bottom,"discard":ctx.will_discard(),"anchor_delta":anchor_delta,"limit":render_limit,"older_button":older_button,"scale":ctx.pixels_per_point()}));
+                    }
+                    #[cfg(debug_assertions)]
+                    if self.user_uin=="fixture-a" && std::env::var_os("CTDOZLITE_LAYOUT_APPEND_FIXTURE").is_some(){
+                        let time=ctx.input(|i|i.time);
+                        let once=Id::new("layout_fixture_appended");
+                        if time>7.0&&!ctx.data(|d|d.get_temp::<bool>(once).unwrap_or(false)){
+                            ctx.data_mut(|d|d.insert_temp(once,true));
+                            if let Some(t)=self.threads.get(self.selected_thread_index){
+                                let incoming=Thread{id:t.id.clone(),name:t.name.clone(),preview:String::new(),time:String::new(),avatar:None,is_group:t.is_group,messages:vec![ChatMessage{id:"fixture-appended".into(),text:"Synthetic incoming message".into(),sender:"Fixture".into(),ts:1700000000000+2001*60000,..Default::default()}]};
+                                let _=self.event_tx.send(GuiEvent::ThreadsUpdated(vec![incoming]));
+                            }
+                        }
                     }
                     if load_older_clicked {
                         self.show_toast("Đang tải thêm tin nhắn cũ từ máy chủ Zalo…");

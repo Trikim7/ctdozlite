@@ -10,6 +10,8 @@ use crate::session::{obj, Session};
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ChatMessage {
     #[serde(default,skip_serializing_if="Option::is_none")]
+    pub media_size:Option<MediaSize>,
+    #[serde(default,skip_serializing_if="Option::is_none")]
     pub receipt:Option<crate::read_sync::Receipt>,
     pub id: String,
     pub sender: String,
@@ -49,6 +51,21 @@ pub struct ChatMessage {
     pub album:Option<Album>,
 }
 
+#[derive(Debug,Clone,Copy,PartialEq,Eq,serde::Serialize,serde::Deserialize)]
+pub struct MediaSize{pub width:u32,pub height:u32}
+impl MediaSize{
+    fn from_content(v:&Value)->Option<Self>{
+        let obj=if v.is_string(){serde_json::from_str::<Value>(v.as_str()?).ok()?}else{v.clone()};
+        let params=obj.get("params").and_then(|p|if p.is_string(){serde_json::from_str::<Value>(p.as_str()?).ok()}else{Some(p.clone())});
+        for v in [Some(&obj),params.as_ref()].into_iter().flatten(){
+            let n=|k:&str|v[k].as_u64().or_else(||v[k].as_str()?.parse().ok());
+            if let (Some(w),Some(h))=(n("width").or_else(||n("w")),n("height").or_else(||n("h"))){
+                if w>0&&h>0&&w<=32768&&h<=32768{return Some(Self{width:w as u32,height:h as u32});}
+            }
+        }
+        None
+    }
+}
 #[derive(Debug,Clone,PartialEq,Eq,serde::Serialize,serde::Deserialize)]
 pub struct Album {pub id:String,pub index:usize,pub total:usize}
 impl Album {
@@ -273,6 +290,7 @@ pub fn merge_thread_into(
             }
             if existing_msg.album.is_none(){existing_msg.album=msg.album;}
             if msg.receipt.is_some(){existing_msg.receipt=msg.receipt;}
+            if msg.media_size.is_some(){existing_msg.media_size=msg.media_size;}
             existing_msg.is_pinned = existing_msg.is_pinned || msg.is_pinned;
             existing_msg.is_starred = existing_msg.is_starred || msg.is_starred;
             if before.id != existing_msg.id { index.insert(i, existing_msg); }
@@ -892,6 +910,7 @@ pub async fn send_attachment_album(
             link_thumb: Some(final_thumb),
             link_src: Some("Hình ảnh Zalo".into()),
             album:album.map(|(id,index,total)|Album{id:id.into(),index,total}),
+            media_size:Some(MediaSize{width,height}),
             ..Default::default()
         };
         return Ok((send_resp, cm));
@@ -3444,6 +3463,7 @@ pub(crate) fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
     };
 
     Some(ChatMessage {
+        media_size:raw_content_val.and_then(MediaSize::from_content),
         receipt:crate::read_sync::Receipt::from_wire(it,&msg_type),
         id: msg_id,
         sender: display_sender,

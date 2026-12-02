@@ -421,6 +421,7 @@ impl MessageStore {
                 let mut link_src = None;
                 let mut album=None;
                 let mut receipt=None;
+                let mut media_size=None;
                 if !sm.raw_json.is_empty() {
                     if let Ok(val) = serde_json::from_str::<serde_json::Value>(&sm.raw_json) {
                         sticker_id = val
@@ -480,6 +481,7 @@ impl MessageStore {
                             .map(str::to_string);
                         album=val.get("album").and_then(|v|serde_json::from_value(v.clone()).ok());
                         receipt=val.get("receipt").and_then(|v|serde_json::from_value(v.clone()).ok());
+                        media_size=val.get("media_size").and_then(|v|serde_json::from_value(v.clone()).ok());
                     }
                 }
                 let cm = ChatMessage {
@@ -509,6 +511,7 @@ impl MessageStore {
                     link_src,
                     album,
                     receipt,
+                    media_size,
                 };
                 if let Some(i) = message_index.find(&t.messages, &cm) {
                     let existing = &mut t.messages[i];
@@ -611,6 +614,7 @@ impl From<&ChatMessage> for StoredMessage {
         }
         if let Some(album)=&m.album {meta.insert("album".into(),serde_json::json!(album));}
         if let Some(receipt)=&m.receipt{meta.insert("receipt".into(),serde_json::json!(receipt));}
+        if let Some(size)=&m.media_size{meta.insert("media_size".into(),serde_json::json!(size));}
         let raw_json = if meta.is_empty() {
             String::new()
         } else {

@@ -85,6 +85,8 @@ struct Entry {
     touched: Cell<u64>,
 }
 pub(super) struct TextureCache {
+    visible:std::cell::RefCell<HashSet<String>>,
+    protected:HashSet<String>,
     entries: HashMap<String, Entry>,
     clock: Cell<u64>,
     budget: usize,
@@ -96,8 +98,12 @@ impl Default for TextureCache {
     }
 }
 impl TextureCache {
+    pub fn begin_frame(&mut self){self.protected=std::mem::take(self.visible.get_mut());}
+    pub fn mark_visible(&self,key:&str){self.visible.borrow_mut().insert(key.into());}
     fn new(budget: usize, count: usize) -> Self {
         Self {
+            visible:Default::default(),
+            protected:HashSet::new(),
             entries: HashMap::new(),
             clock: Cell::new(0),
             budget,
@@ -145,9 +151,11 @@ impl TextureCache {
             let oldest = self
                 .entries
                 .iter()
+                .filter(|(k,_)|!self.protected.contains(*k)&&!self.visible.borrow().contains(*k)&&!k.starts_with("call_"))
                 .min_by_key(|(_, e)| e.touched.get())
                 .map(|(k, _)| k.clone())
-                .unwrap();
+                ;
+            let Some(oldest)=oldest else{return;};
             self.entries.remove(&oldest);
         }
         let touched = Cell::new(self.tick());
@@ -194,6 +202,15 @@ pub(super) fn media_visible(ui: &egui::Ui) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn visible_textures_survive_churn_without_exceeding_budget(){
+        let ctx=egui::Context::default();let mut cache=TextureCache::new(2*16*16*4,2);
+        let tex=||ctx.load_texture("fixture",egui::ColorImage::new([16,16],Color32::WHITE),TextureOptions::LINEAR);
+        cache.insert("visible".into(),tex());cache.mark_visible("visible");cache.begin_frame();
+        for i in 0..50{cache.insert(format!("offscreen-{i}"),tex());assert!(cache.contains_key("visible"));assert!(cache.bytes()<=cache.budget);}
+        cache.mark_visible("offscreen-49");cache.begin_frame();
+        cache.insert("new".into(),tex());assert!(!cache.contains_key("visible"));
+    }
     #[test]
     fn burst_saves_keep_only_latest_pending_snapshot() {
         let slot = Latest::default();

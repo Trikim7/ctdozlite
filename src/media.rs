@@ -349,11 +349,14 @@ const ZALO_FRAG_BUF_MAX: usize = 1 << 20;
 const VIDEO_IDR_INTERVAL_FRAMES: u32 = 15;
 
 // Valid libx264-encoded H.264 Constrained Baseline (320x240, 15 fps) SPS/PPS/IDR/P-slice NAL units
+#[cfg(test)]
 const H264_SPS: &[u8] = &[
     0x67, 0x42, 0xC0, 0x1E, 0xDA, 0x05, 0x07, 0xEC, 0x04, 0x40, 0x00, 0x00, 0x03, 0x00, 0x40, 0x00,
     0x00, 0x07, 0x83, 0xC5, 0x8B, 0xA8,
 ];
+#[cfg(test)]
 const H264_PPS: &[u8] = &[0x68, 0xCE, 0x0F, 0x2C, 0x80];
+#[cfg(test)]
 const H264_IDR: &[u8] = &[
     0x65, 0x88, 0x84, 0x5C, 0x46, 0x28, 0x00, 0x08, 0x6C, 0xC7, 0x00, 0x02, 0x51, 0xC0, 0x19, 0x39,
     0x39, 0x39, 0x39, 0x39, 0x39, 0x39, 0x39, 0x39, 0x39, 0x39, 0x39, 0x39, 0x39, 0x39, 0x39, 0x39,
@@ -372,6 +375,8 @@ const H264_IDR: &[u8] = &[
     0xAE, 0xBA, 0xEB, 0xAE, 0xBA, 0xEB, 0xAE, 0xBA, 0xEB, 0xAE, 0xBA, 0xEB, 0xAE, 0xBA, 0xEB, 0xAE,
     0xBA, 0xEB, 0xAE, 0xBC,
 ];
+#[cfg(test)]
+#[allow(dead_code)]
 const H264_IDR_ALT: &[u8] = &[
     0x65, 0x88, 0x82, 0x1F, 0x11, 0x8A, 0x00, 0x02, 0x22, 0xF1, 0xC0, 0x00, 0xB4, 0x70, 0x01, 0x93,
     0x93, 0x93, 0x93, 0x93, 0x93, 0x93, 0x93, 0x93, 0x93, 0x93, 0x93, 0x93, 0x93, 0x93, 0x93, 0x93,
@@ -392,6 +397,7 @@ const H264_IDR_ALT: &[u8] = &[
 ];
 #[cfg(test)]
 const H264_PSLICE: &[u8] = &[0x41, 0x9A, 0x21, 0x70, 0x09, 0x6C];
+#[cfg(test)]
 const H264_PSLICES: [&[u8]; 14] = [
     &[0x41, 0x9A, 0x21, 0x70, 0x09, 0x6C],
     &[0x41, 0x9A, 0x41, 0x70, 0x09, 0x6C],
@@ -422,6 +428,7 @@ fn build_rtp_packet(pt: u8, marker: bool, seq: u16, ts: u32, ssrc: u32, payload:
 }
 
 /// Concatenate NAL units (no start code) into one Annex-B access unit.
+#[cfg(test)]
 fn annexb_au(nals: &[&[u8]]) -> Vec<u8> {
     let mut v = Vec::new();
     for n in nals {
@@ -1305,8 +1312,6 @@ fn run_media_loop(
     let mut vid_seq: u16 = 0;
     let mut vid_ts: u32 = 0;
     let mut vid_frame_no: u32 = 0;
-    let mut vid_gop_pos: usize = 0;
-    let mut vid_idr_parity: u8 = 0;
     clear_rtcp_inbox();
     // Reception stats for the peer's audio/video streams (they share one SSRC but have separate seq spaces),
     // and the last Sender Report seen (for LSR/DLSR in our report blocks).
@@ -1391,16 +1396,16 @@ fn run_media_loop(
             }
         }
 
-        // --- Video: synthetic H.264 stream (90 kHz clock, 15 fps) in the Zalo wire format ---
+        // Real webcam H.264 only. Never transmit synthetic or cached pictures while off.
         // One Annex-B access unit per frame: `PT 97` when it fits `RTP_MAX_PAYLOAD`, else `PT 98` fragments
         // (see `packetize_zalo_au`); marker bit only on the last packet of the frame.
         // A PLI/FIR from the peer (RTCP inbox, or RTP socket if the relay mixes them) forces an immediate SPS+PPS+IDR.
-        if (is_video || cam_enabled.load(Ordering::Relaxed))
+        if !cam_enabled.load(Ordering::Relaxed){last_cam_idr=None;while cam_au_rx.try_recv().is_ok(){}}
+        if cam_enabled.load(Ordering::Relaxed)
             && last_video_tx.elapsed() >= Duration::from_millis(66)
         {
             last_video_tx = std::time::Instant::now();
             let force_kf = vid_frame_no == 0
-                || vid_gop_pos >= H264_PSLICES.len()
                 || vid_frame_no % VIDEO_IDR_INTERVAL_FRAMES == 0
                 || want_keyframe.swap(false, Ordering::Relaxed);
 
@@ -1424,45 +1429,9 @@ fn run_media_loop(
                     } else {
                         au
                     }
-                } else if let Some(cached_idr) = &last_cam_idr {
-                    if force_kf {
-                        cached_idr.clone()
-                    } else {
-                        let p_nal = H264_PSLICES[vid_gop_pos.min(H264_PSLICES.len() - 1)];
-                        vid_gop_pos = (vid_gop_pos + 1) % H264_PSLICES.len();
-                        annexb_au(&[p_nal])
-                    }
-                } else {
-                    let idr_nal = if (vid_idr_parity & 1) == 0 {
-                        H264_IDR
-                    } else {
-                        H264_IDR_ALT
-                    };
-                    let p_nal = H264_PSLICES[vid_gop_pos.min(H264_PSLICES.len() - 1)];
-                    if force_kf {
-                        vid_idr_parity = vid_idr_parity.wrapping_add(1);
-                        vid_gop_pos = 0;
-                        annexb_au(&[H264_SPS, H264_PPS, idr_nal])
-                    } else {
-                        vid_gop_pos += 1;
-                        annexb_au(&[p_nal])
-                    }
-                }
+                } else {Vec::new()}
             } else {
-                let idr_nal = if (vid_idr_parity & 1) == 0 {
-                    H264_IDR
-                } else {
-                    H264_IDR_ALT
-                };
-                let p_nal = H264_PSLICES[vid_gop_pos.min(H264_PSLICES.len() - 1)];
-                if force_kf {
-                    vid_idr_parity = vid_idr_parity.wrapping_add(1);
-                    vid_gop_pos = 0;
-                    annexb_au(&[H264_SPS, H264_PPS, idr_nal])
-                } else {
-                    vid_gop_pos += 1;
-                    annexb_au(&[p_nal])
-                }
+                Vec::new()
             };
 
             let payloads = packetize_zalo_au(&au_bytes, RTP_MAX_PAYLOAD);

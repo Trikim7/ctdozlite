@@ -17,6 +17,7 @@ pub enum WorkerCmd {
     RefreshThreads,
     SyncHistory,
     SyncPhone,
+    SyncPhoneV1,
     CancelHistory,
     PollMessages {
         known_threads: Vec<(String, String, bool)>,
@@ -492,7 +493,8 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: Sender<GuiEvent>, e
                             let _=gui_tx.send(GuiEvent::HistoryFinished("Đã dừng tải; các tin nhắn đã tải được giữ lại.".into()));
                             egui_ctx.request_repaint();
                         }
-                        WorkerCmd::SyncPhone => {
+                        mode @ (WorkerCmd::SyncPhone|WorkerCmd::SyncPhoneV1) => {
+                            let direct_v1=matches!(mode,WorkerCmd::SyncPhoneV1);
                             if let Some(task)=history_task.take(){task.abort();}
                             if phone_task.as_ref().is_some_and(|task|!task.is_finished()) {continue;}
                             let Some(commands)=socket_commands.lock().await.clone() else {
@@ -501,10 +503,11 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: Sender<GuiEvent>, e
                             let s=session.lock().await.clone();let rx=phone_events.subscribe();let tx=gui_tx.clone();let ctx=egui_ctx.clone();
                             let (cancel_tx,cancel_rx)=tokio::sync::watch::channel(false);phone_cancel=Some(cancel_tx);
                             phone_task=Some(tokio::spawn(async move {
-                                let result=crate::phone_sync::run(s,commands,rx,cancel_rx,|update| {
+                                let mut notify=|update| {
                                     let event=match update {crate::phone_sync::Update::Status(status)=>GuiEvent::HistoryStatus(status),crate::phone_sync::Update::Threads(threads)=>GuiEvent::HistoryUpdated(threads)};
                                     let _=tx.send(event);ctx.request_repaint();
-                                }).await;
+                                };
+                                let result=if direct_v1{crate::phone_sync_v1::run(s,rx,cancel_rx,&mut notify).await}else{crate::phone_sync::run(s,commands,rx,cancel_rx,notify).await};
                                 let status=result.unwrap_or_else(|error|format!("Đồng bộ Android chưa xong: {error}"));
                                 let _=tx.send(GuiEvent::HistoryFinished(status));ctx.request_repaint();
                             }));
