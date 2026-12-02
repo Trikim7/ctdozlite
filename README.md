@@ -2,7 +2,13 @@
 
 Bản fork của [ctdoteam1110/ctdozlite](https://github.com/ctdoteam1110/ctdozlite), một Zalo client không chính thức viết bằng Rust với GUI và TUI. Giữ nguyên giấy phép MIT / Apache-2.0 và ghi nhận tác giả gốc.
 
-**Phiên bản mã nguồn của fork: 0.2.4.** Các bản EXE/DEB/DMG từ repository gốc không chứa những sửa đổi dưới đây. Không dùng chúng để đánh giá bản fork.
+**Phiên bản mã nguồn của fork: 0.2.5.** Các bản EXE/DEB/DMG từ repository gốc không chứa những sửa đổi dưới đây. Không dùng chúng để đánh giá bản fork.
+
+## Bản 0.2.5 — sửa gửi tài liệu bị chờ quá hạn
+
+- Nhận đường dẫn HTTPS trên CDN tài liệu `dlfl.vn` do Zalo trả qua `file_done`; vẫn chặn miền giả mạo, cổng lạ và URL chứa tài khoản/mật khẩu. Danh sách miền được gửi thông tin đăng nhập không thay đổi.
+- Đọc phản hồi hoàn tất dạng đơn, mảng và lớp bọc JSON từ socket/polling; ghép theo đúng tài khoản và mã tệp, giới hạn dung lượng xử lý.
+- Công cụ `send_file_check --inspect|--send-file TÊN_LIÊN_HỆ ĐƯỜNG_DẪN` dùng chung luồng gửi của app, yêu cầu tên khớp duy nhất, lưu tin khi máy chủ xác nhận và kiểm tra lại tệp bằng SHA-256. Đóng app trước khi chạy; chỉ dùng `--send-file` khi đã được người dùng yêu cầu gửi.
 
 ## Bản 0.2.4 — gỡ đồng bộ dự phòng V1
 

@@ -14,8 +14,9 @@ pub fn subscribe() -> broadcast::Receiver<Completed> {
 }
 fn string(v: &Value) -> Option<String> {
     v.as_str()
-        .map(str::to_owned)
+        .map(|s|s.trim().to_owned())
         .or_else(|| v.as_u64().map(|n| n.to_string()))
+        .or_else(|| v.as_i64().map(|n| n.to_string()))
 }
 fn completion(content: &Value) -> Option<(String, String)> {
     if !matches!(
@@ -24,7 +25,6 @@ fn completion(content: &Value) -> Option<(String, String)> {
     ) {
         return None;
     }
-    let id = string(content.get("fileId")?)?;
     let data = content.get("data")?;
     let parsed;
     let data = if let Some(text) = data.as_str() {
@@ -36,9 +36,11 @@ fn completion(content: &Value) -> Option<(String, String)> {
     } else {
         data
     };
-    let url = data.get("url")?.as_str()?;
+    let id = string(content.get("fileId").or_else(|| data.get("fileId"))?)?;
+    let url = data.get("url").or_else(|| data.get("fileUrl"))?.as_str()?;
     if id.is_empty()
         || id == "-1"
+        || id == "0"
         || url.len() > 8192
         || !crate::inline_video::trusted_media_url(url)
     {
@@ -47,35 +49,29 @@ fn completion(content: &Value) -> Option<(String, String)> {
     Some((id, url.into()))
 }
 pub fn observe(owner: &str, payload: &Value) {
-    let data = payload.get("data").unwrap_or(payload);
-    let Some(controls) = data.get("controls").and_then(Value::as_array) else {
-        return;
-    };
-    for control in controls {
-        let Some(content) = control.get("content") else {
-            continue;
-        };
-        let parsed;
-        let content = if let Some(text) = content.as_str() {
-            if text.len() > 32_768 {
-                continue;
+    // Socket pushes may be a single control or an array, whereas polling returns
+    // an envelope containing controls. Traverse only protocol wrappers, with a
+    // depth/work budget so malformed remote data cannot cause unbounded work.
+    fn visit(owner: &str, value: &Value, depth: usize, budget: &mut usize) {
+        if depth > 8 || *budget == 0 { return; }
+        *budget -= 1;
+        if let Some(text) = value.as_str() {
+            if text.len() <= 32_768 {
+                if let Ok(parsed) = serde_json::from_str::<Value>(text) {
+                    visit(owner, &parsed, depth + 1, budget);
+                }
             }
-            let Ok(v) = serde_json::from_str::<Value>(text) else {
-                continue;
-            };
-            parsed = v;
-            &parsed
+        } else if let Some(items) = value.as_array() {
+            for item in items.iter().take(256) { visit(owner, item, depth + 1, budget); }
+        } else if let Some((file_id, url)) = completion(value) {
+            let _ = EVENTS.send(Completed { owner: owner.into(), file_id, url });
         } else {
-            content
-        };
-        if let Some((file_id, url)) = completion(content) {
-            let _ = EVENTS.send(Completed {
-                owner: owner.into(),
-                file_id,
-                url,
-            });
+            for key in ["controls", "content", "data"] {
+                if let Some(inner) = value.get(key) { visit(owner, inner, depth + 1, budget); }
+            }
         }
     }
+    visit(owner, payload, 0, &mut 1024);
 }
 pub async fn wait(
     receiver: &mut broadcast::Receiver<Completed>,
@@ -150,5 +146,25 @@ mod tests {
         )
         .await
         .is_err());
+    }
+    #[tokio::test]
+    async fn socket_and_polling_envelopes_complete_the_same_upload() {
+        let control = json!({"act_type":"file_done","data":json!({"fileId":93,"fileUrl":"https://files.zalo.me/document"}).to_string()});
+        for payload in [
+            control.clone(),
+            json!([{"content":control.clone()}]),
+            json!({"data":[{"controls":[{"content":control.to_string()}]}]}),
+            json!({"data":{"data":{"controls":[{"content":control}]}}}),
+        ] {
+            let mut receiver = subscribe();
+            observe("envelope-owner", &payload);
+            assert_eq!(wait(&mut receiver,"envelope-owner","93",std::time::Duration::from_millis(50)).await.unwrap(),"https://files.zalo.me/document");
+        }
+    }
+    #[tokio::test]
+    async fn document_cdn_completion_does_not_time_out() {
+        let mut receiver=subscribe();
+        observe("pdf-owner",&json!({"data":{"controls":[{"content":{"act_type":"file_done","fileId":-42,"data":{"url":"https://do37.dlfl.vn/fixture/document"}}}]}}));
+        assert_eq!(wait(&mut receiver,"pdf-owner","-42",std::time::Duration::from_millis(50)).await.unwrap(),"https://do37.dlfl.vn/fixture/document");
     }
 }

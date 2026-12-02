@@ -107,7 +107,9 @@ pub fn trusted_media_url(raw:&str)->bool {
     let Ok(url)=reqwest::Url::parse(raw) else{return false;};
     url.scheme()=="https" && url.username().is_empty()&&url.password().is_none()
         && url.port_or_known_default()==Some(443)
-        && url.host_str().is_some_and(|host|["zdn.vn","zadn.vn","dlmd.me","zalo.me","zaloapp.com"].iter().any(|suffix|host==*suffix||host.strip_suffix(suffix).is_some_and(|p|p.ends_with('.'))))
+        // dlfl.vn is the document CDN returned by authenticated file_done events.
+        // This is a media-only allowlist: session credentials are never sent here.
+        && url.host_str().is_some_and(|host|["zdn.vn","zadn.vn","dlmd.me","dlfl.vn","zalo.me","zaloapp.com"].iter().any(|suffix|host==*suffix||host.strip_suffix(suffix).is_some_and(|p|p.ends_with('.'))))
 }
 
 #[cfg(test)]
@@ -115,7 +117,8 @@ mod tests {
     use super::*;
     #[test] fn media_hosts_require_https_and_a_real_domain_boundary() {
         assert!(trusted_media_url("https://video.zadn.zdn.vn/v.mp4?token=123"));
-        for url in ["http://photo.zdn.vn/p.jpg","https://zdn.vn.evil.test/v.mp4","file:///etc/passwd","https://user:pass@video.zdn.vn/v.mp4"] {assert!(!trusted_media_url(url));}
+        assert!(trusted_media_url("https://do37.dlfl.vn/fixture/document"));
+        for url in ["http://do37.dlfl.vn/a","https://dlfl.vn.evil.test/a","https://evildlfl.vn/a","https://do37.dlfl.vn:8443/a","https://user:pass@do37.dlfl.vn/a","http://photo.zdn.vn/p.jpg","https://zdn.vn.evil.test/v.mp4","file:///etc/passwd","https://user:pass@video.zdn.vn/v.mp4"] {assert!(!trusted_media_url(url));}
     }
 }
 
