@@ -2031,6 +2031,7 @@ impl ZaloGuiApp {
                                     }
 
                                     // 3) Circular Camera Button
+                                    if call.is_video {
                                     let (cam_r, cam_resp) =
                                         ui.allocate_exact_size(Vec2::splat(48.0), Sense::click());
                                     let cam_bg = if call.cam_enabled {
@@ -2071,10 +2072,9 @@ impl ZaloGuiApp {
                                         } else {
                                             "Bật Camera"
                                         })
-                                        .clicked()
+                                        .clicked() && call.is_video
                                     {
                                         call.cam_enabled = !call.cam_enabled;
-                                        call.is_video = call.cam_enabled;
                                         if !call.cam_enabled {
                                             self.sticker_textures.remove("call_local_video");
                                         }
@@ -2084,6 +2084,7 @@ impl ZaloGuiApp {
                                                 is_on_cam: call.cam_enabled,
                                             });
                                         }
+                                    }
                                     }
                                 });
                             });

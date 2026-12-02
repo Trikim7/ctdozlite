@@ -1123,12 +1123,12 @@ fn run_media_loop(
     gui_tx: Option<std::sync::mpsc::Sender<crate::gui::GuiEvent>>,
     egui_ctx: Option<eframe::egui::Context>,
 ) {
-    let (h264_tx, h264_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(120);
+    let (h264_tx, h264_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(8);
     let (cam_au_tx, cam_au_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(4);
     let video_synced = Arc::new(AtomicBool::new(false));
     let want_keyframe = Arc::new(AtomicBool::new(false));
     let mut decoder_active = false;
-    if let (Some(tx), Some(ctx)) = (gui_tx.clone(), egui_ctx.clone()) {
+    if let (true,Some(tx), Some(ctx)) = (is_video,gui_tx.clone(), egui_ctx.clone()) {
         let stop_v = stop.clone();
         let synced_v = video_synced.clone();
         decoder_active = true;
@@ -1136,14 +1136,14 @@ fn run_media_loop(
             run_h264_ffmpeg_decoder(stop_v, h264_rx, tx, ctx, synced_v);
         });
     }
-    spawn_camera_capture_thread(
+    if is_video {spawn_camera_capture_thread(
         stop.clone(),
         cam_enabled.clone(),
         want_keyframe.clone(),
         cam_au_tx,
         gui_tx,
         egui_ctx,
-    );
+    );}
     let mut fu_a_buf: Vec<u8> = Vec::with_capacity(65536);
     let host = cpal::default_host();
     let preferred_mic = selected_mic_device();

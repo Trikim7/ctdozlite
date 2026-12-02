@@ -46,6 +46,9 @@ use theme::*;
 use worker::*;
 
 pub enum GuiEvent {
+    StickerPackFailed{cate_id:u64},
+    AttachmentBatchDone,
+    SeenResult{owner:String,id:String,msg:String,ok:bool},
     MuteSnapshot{owner:String,result:Result<HashMap<String,i64>,String>,requested:bool},
     DocumentReady{id:u64,result:Result<crate::document_preview::Preview,String>},
     QrReady {
@@ -225,6 +228,7 @@ struct AppSettings {
     enable_notifications: bool,
     muted_threads: HashSet<String>,
     read_points: HashMap<String,HashMap<String,i64>>,
+    server_seen_ids:HashMap<String,HashMap<String,String>>,
     server_mutes: HashMap<String,HashMap<String,i64>>,
     play_notification_sound: bool,
     // 5. Tin nhắn
@@ -276,6 +280,7 @@ impl Default for AppSettings {
             enable_notifications: true,
             muted_threads: HashSet::new(),
             read_points:HashMap::new(),
+            server_seen_ids:HashMap::new(),
             server_mutes:HashMap::new(),
             play_notification_sound: false,
             quick_messages_enabled: true,
@@ -315,6 +320,9 @@ impl AppSettings {
 
 
 pub struct ZaloGuiApp {
+    staged_temps:HashMap<std::path::PathBuf,std::sync::Arc<tempfile::TempPath>>,
+    attachment_sending:bool,
+    seen_requests:HashMap<String,(String,std::time::Instant,bool)>,
     document_id:u64,
     document_preview:Option<(String,Option<Result<crate::document_preview::Preview,String>>)>,
     persistence_dirty: std::cell::Cell<bool>,
@@ -520,10 +528,11 @@ impl ZaloGuiApp {
             .unwrap_or(0);
         let mut unread_counts=HashMap::new();
         if is_logged_in {
+            let server_reads=loaded_settings.server_seen_ids.get(&user_uin);
             let points=loaded_settings.read_points.entry(user_uin.clone()).or_default();
             for t in &threads {
                 let point=points.entry(t.id.clone()).or_insert_with(||t.messages.iter().map(|m|m.ts).max().unwrap_or(0));
-                let count=t.messages.iter().filter(|m|!m.is_outgoing&&m.ts>*point).count();
+                let count=t.messages.iter().filter(|m|!m.is_outgoing&&crate::read_sync::unread(&m.id,m.ts,*point,server_reads.and_then(|p|p.get(&t.id)))).count();
                 if count>0{unread_counts.insert(t.id.clone(),count);}
             }
             loaded_settings.save();
@@ -592,10 +601,7 @@ impl ZaloGuiApp {
             sticker_store_packs: Vec::new(),
             sticker_store_loading: false,
             sticker_store_filter: String::new(),
-            sticker_pack_items: FEATURED_PACK_TABS
-                .iter()
-                .filter_map(|&(cid, _)| builtin_pack_stickers(cid).map(|items| (cid, items)))
-                .collect(),
+            sticker_pack_items: HashMap::new(),
             loading_sticker_packs: HashSet::new(),
             pinned_sticker_packs: FEATURED_PACK_TABS
                 .iter()
@@ -621,6 +627,9 @@ impl ZaloGuiApp {
             pending_clipboard_image: None,
             unread_counts,
             document_id:0,
+            staged_temps:HashMap::new(),
+            attachment_sending:false,
+            seen_requests:HashMap::new(),
             document_preview:None,
             link_metadata_cache: HashMap::new(),
             loading_link_previews: HashSet::new(),
@@ -753,6 +762,7 @@ impl ZaloGuiApp {
                         let mut new_incoming_alert = false;
                         let mut changed = false;
 
+                        let server_reads=self.settings.server_seen_ids.get(&self.user_uin);
                         let server_mutes=self.settings.server_mutes.get(&self.user_uin);
                         let local_mutes=&self.settings.muted_threads;
                         let points=self.settings.read_points.entry(self.user_uin.clone()).or_default();
@@ -761,21 +771,22 @@ impl ZaloGuiApp {
                             if let Some(existing) = self.threads.iter_mut().find(|t| t.id == nt.id)
                             {
                                 let point=points.entry(existing.id.clone()).or_insert_with(||{points_changed=true;existing.messages.iter().map(|m|m.ts).max().unwrap_or(0)});
-                                let old_count=existing.messages.iter().rev().take_while(|m|m.ts>*point).filter(|m|!m.is_outgoing).count();
+                                let cursor=server_reads.and_then(|r|r.get(&existing.id));
+                                let old_count=existing.messages.iter().filter(|m|!m.is_outgoing&&crate::read_sync::unread(&m.id,m.ts,*point,cursor)).count();
                                 changed |= crate::chat::merge_thread_into(existing, nt, true);
                                 if existing.id==active_tid && is_focused {
                                     let latest=existing.messages.iter().map(|m|m.ts).max().unwrap_or(0);
                                     if latest>*point {*point=latest;points_changed=true;}
                                     self.unread_counts.remove(&existing.id);
                                 } else {
-                                    let count=existing.messages.iter().rev().take_while(|m|m.ts>*point).filter(|m|!m.is_outgoing).count();
+                                    let count=existing.messages.iter().filter(|m|!m.is_outgoing&&crate::read_sync::unread(&m.id,m.ts,*point,cursor)).count();
                                     if count>0 {self.unread_counts.insert(existing.id.clone(),count);}else{self.unread_counts.remove(&existing.id);}
                                     let muted=server_mutes.map(|m|m.get(&crate::mute::key(&existing.id,existing.is_group)).is_some_and(|t|*t<0||*t>crate::login::unix_now())).unwrap_or_else(||local_mutes.contains(&existing.id));
                                     if count>old_count && !muted {new_incoming_alert=true;}
                                 }
                             } else if !nt.id.is_empty() && nt.id != "0" {
                                 let point=points.entry(nt.id.clone()).or_insert_with(||{points_changed=true;nt.messages.iter().map(|m|m.ts).max().unwrap_or(0)});
-                                let count=nt.messages.iter().filter(|m|!m.is_outgoing&&m.ts>*point).count();
+                                let count=nt.messages.iter().filter(|m|!m.is_outgoing&&crate::read_sync::unread(&m.id,m.ts,*point,server_reads.and_then(|r|r.get(&nt.id)))).count();
                                 if count>0 {self.unread_counts.insert(nt.id.clone(),count);}
                                 self.threads.push(nt);
                                 changed = true;
@@ -903,7 +914,8 @@ impl ZaloGuiApp {
                     }
                     self.status_msg = format!("Đã gửi nhãn dán lúc {}", crate::ui::clock());
                 }
-                GuiEvent::AttachmentUploading => {self.send_error=None;self.show_toast("Đang tải tệp lên Zalo…");}
+                GuiEvent::AttachmentUploading => {self.attachment_sending=true;self.send_error=None;self.show_toast("Đang tải tệp lên Zalo…");}
+                GuiEvent::AttachmentBatchDone=>{self.attachment_sending=false;}
                 GuiEvent::AttachmentBatchFailed {thread_id, caption, files} => {
                     self.failed_attachments=Some((thread_id, caption, files));
                 }
@@ -1026,6 +1038,13 @@ impl ZaloGuiApp {
                     if owner==self.user_uin {self.alias_sync_pending=false;if let Ok(aliases)=result {if self.nicknames!=aliases {self.nicknames=aliases;self.sidebar_revision=self.sidebar_revision.wrapping_add(1);}}}
                 }
                 GuiEvent::MuteSnapshot{owner,result,requested}=>{if owner==self.user_uin {match result{Ok(map)=>{if self.settings.server_mutes.get(&owner)!=Some(&map){self.settings.server_mutes.insert(owner,map);self.settings.save();}if requested{self.show_toast("Đã đồng bộ trạng thái thông báo.");}},Err(error)=>{if requested{self.show_toast(error);}}}}},
+                GuiEvent::SeenResult{owner,id,msg,ok}=>{
+                    if owner==self.user_uin {if let Some((current,_,confirmed))=self.seen_requests.get_mut(&id){if *current==msg{*confirmed=ok;}}}
+                    if owner==self.user_uin&&ok {
+                        let points=self.settings.server_seen_ids.entry(owner).or_default();
+                        if points.get(&id).is_none_or(|p|crate::read_sync::compare(&msg,p).is_some_and(|o|o.is_gt())){points.insert(id,msg);self.settings.save();}
+                    }
+                }
                 GuiEvent::DocumentReady{id,result}=>{if id==self.document_id {if let Some((_,state))=&mut self.document_preview {*state=Some(result);}}},
                 GuiEvent::PickedAttachments {thread_id,files} => self.stage_files(&thread_id, files),
                 GuiEvent::ClipboardReady {thread_id,result} => {
@@ -1035,7 +1054,11 @@ impl ZaloGuiApp {
                             Ok(crate::clipboard::Contents::Image(image))=>{
                                 self.pending_clipboard_thread=Some(thread_id.clone());
                                 let path=image.path.to_path_buf();let texture=ctx.load_texture("clipboard_preview",image.preview,TextureOptions::LINEAR);
-                                if self.pending_clipboard_image.is_some()||self.pending_clipboard_files.len()>=20 {self.show_toast("Đã có ảnh chờ gửi hoặc đủ 20 tệp; hãy gửi trước.");continue;}
+                                if self.pending_clipboard_files.len()+usize::from(self.pending_clipboard_image.is_some())>=20 {self.show_toast("Đã đủ 20 tệp; hãy gửi trước.");continue;}
+                                if let Some((old,_,_,_))=self.pending_clipboard_image.take(){
+                                    if let Some(temp)=self.clipboard_temp.take(){self.staged_temps.insert(old.clone(),temp);}
+                                    self.pending_clipboard_files.push(old);
+                                }
                                 self.pending_clipboard_image=Some((path,image.width,image.height,texture));self.clipboard_temp=Some(image.path);self.composer_sticker_selected=None;self.composer_focus_pending=true;
                             }
                             Ok(crate::clipboard::Contents::Files(files))=>self.stage_files(&thread_id,files),
@@ -1066,6 +1089,7 @@ impl ZaloGuiApp {
                     self.sticker_store_packs = packs;
                     self.status_msg = format!("Đã tải Kho Nhãn Dán Zalo ({count} bộ nhãn)");
                 }
+                GuiEvent::StickerPackFailed{cate_id}=>{self.loading_sticker_packs.remove(&cate_id);}
                 GuiEvent::StickerPackItemsLoaded {
                     cate_id,
                     name,
@@ -1080,6 +1104,7 @@ impl ZaloGuiApp {
                     self.status_msg = format!("Đã mở bộ nhãn \"{name}\" ({count} nhãn dán)");
                 }
                 GuiEvent::StickerSearchResults { keyword, items } => {
+                    if keyword!=self.sticker_search_query.trim(){continue;}
                     self.sticker_search_loading = false;
                     let count = items.len();
                     self.sticker_search_results = items;
@@ -1313,7 +1338,38 @@ impl eframe::App for ZaloGuiApp {
         }
 
         ctx.input(|i| self.ime_state.update(&i.events));
+        let retry=ctx.data(|d|d.get_temp::<std::time::Instant>(Id::new("image_retry_tick"))).is_none_or(|t|t.elapsed()>=Duration::from_secs(60));
+        if retry{
+            ctx.data_mut(|d|{
+                let failed=d.get_temp::<HashSet<String>>(Id::new("failed_images")).unwrap_or_default();
+                for key in &failed {self.loading_stickers.remove(key);}
+                d.insert_temp(Id::new("failed_images"),HashSet::<String>::new());
+                d.insert_temp(Id::new("image_retry_tick"),std::time::Instant::now());
+            });
+        }
         self.check_events(ctx);
+        let mut read_changed=false;
+        for ((owner,id,group),point) in crate::read_sync::drain(){
+            if owner!=self.user_uin{continue;}
+            if let Some(t)=self.threads.iter().find(|t|t.id.trim_start_matches("group_").trim_start_matches('g')==id.trim_start_matches('g')&&t.is_group==group){
+                let cursors=self.settings.server_seen_ids.entry(owner.clone()).or_default();
+                let cursor=cursors.entry(t.id.clone()).or_default();
+                if crate::read_sync::compare(cursor,&point).is_some_and(|o|o.is_gt()){continue;}
+                if *cursor!=point{*cursor=point.clone();read_changed=true;}
+                let local=self.settings.read_points.get(&owner).and_then(|p|p.get(&t.id)).copied().unwrap_or(0);
+                let n=t.messages.iter().filter(|m|!m.is_outgoing&&crate::read_sync::unread(&m.id,m.ts,local,Some(&point))).count();
+                if n==0{self.unread_counts.remove(&t.id);}else{self.unread_counts.insert(t.id.clone(),n);}
+                if let Some(ts)=t.messages.iter().filter(|m|crate::read_sync::compare(&m.id,&point).is_some_and(|o|!o.is_gt())).map(|m|m.ts).max(){
+                    let p=self.settings.read_points.entry(owner).or_default().entry(t.id.clone()).or_default();
+                    if ts>*p{*p=ts;read_changed=true;}
+                }
+            }
+        }
+        if read_changed{self.settings.save();self.sidebar_revision=self.sidebar_revision.wrapping_add(1);}
+        if self.is_logged_in&&ctx.input(|i|i.focused)&&!self.settings_modal_open{
+            let due=ctx.data(|d|d.get_temp::<std::time::Instant>(Id::new("seen_tick"))).is_none_or(|t|t.elapsed()>=Duration::from_secs(2));
+            if due{self.mark_thread_read(self.selected_thread_index);ctx.data_mut(|d|d.insert_temp(Id::new("seen_tick"),std::time::Instant::now()));}
+        }
         if self.is_logged_in&&ctx.input(|i|i.focused) {
             if let Some(t)=self.threads.get(self.selected_thread_index) {
                 if self.unread_counts.remove(&t.id).is_some() {
@@ -1323,7 +1379,7 @@ impl eframe::App for ZaloGuiApp {
             }
         }
         if !self.is_logged_in || self.pending_clipboard_thread.as_deref().is_some_and(|id|self.threads.get(self.selected_thread_index).map(|t|t.id.as_str())!=Some(id)) {
-            self.pending_clipboard_image=None;self.clipboard_temp=None;self.pending_clipboard_files.clear();self.pending_clipboard_thread=None;
+            self.pending_clipboard_image=None;self.clipboard_temp=None;self.pending_clipboard_files.clear();self.staged_temps.clear();self.pending_clipboard_thread=None;
         }
         if self.is_logged_in && !self.alias_sync_pending && self.last_alias_sync.elapsed()>=Duration::from_secs(300) {
             if let Some(tx)=WORKER_TX.get(){self.alias_sync_pending=true;self.last_alias_sync=std::time::Instant::now();let _=tx.send(WorkerCmd::RefreshAliases);}
@@ -2032,6 +2088,13 @@ impl ZaloGuiApp {
 
     fn mark_thread_read(&mut self,idx:usize) {
         let Some(t)=self.threads.get(idx) else{return;};
+        if let Some(m)=t.messages.iter().rev().find(|m|!m.is_outgoing&&crate::read_sync::compare(&m.id,"0").is_some_and(|o|o.is_gt())){
+            let should=self.seen_requests.get(&t.id).is_none_or(|(id,time,ok)|(*id!=m.id||!*ok)&&time.elapsed()>=Duration::from_secs(10));
+            if should{
+                self.seen_requests.insert(t.id.clone(),(m.id.clone(),std::time::Instant::now(),false));
+                if let Some(tx)=WORKER_TX.get(){let _=tx.send(WorkerCmd::MarkSeen{id:t.id.clone(),is_group:t.is_group,msg:m.id.clone()});}
+            }
+        }
         let latest=t.messages.last().map(|m|m.ts).unwrap_or(0);
         let point=self.settings.read_points.entry(self.user_uin.clone()).or_default().entry(t.id.clone()).or_insert(0);
         if latest>*point {*point=latest;self.settings.save();}

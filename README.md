@@ -2,7 +2,17 @@
 
 Bản fork của [ctdoteam1110/ctdozlite](https://github.com/ctdoteam1110/ctdozlite), một Zalo client không chính thức viết bằng Rust với GUI và TUI. Giữ nguyên giấy phép MIT / Apache-2.0 và ghi nhận tác giả gốc.
 
-**Phiên bản mã nguồn của fork: 0.2.1.** Các bản EXE/DEB/DMG từ repository gốc không chứa những sửa đổi dưới đây. Không dùng chúng để đánh giá bản fork.
+**Phiên bản mã nguồn của fork: 0.2.2.** Các bản EXE/DEB/DMG từ repository gốc không chứa những sửa đổi dưới đây. Không dùng chúng để đánh giá bản fork.
+
+## Bản 0.2.2 — đã xem, gửi tệp và ổn định
+
+- Gửi mốc đã xem qua seenv2 khi hội thoại mở và cửa sổ có focus; nhận mốc đọc của chính tài khoản từ clearUnreads qua polling/socket. Retry có giới hạn, chỉ ghi nhận xác nhận máy chủ khi mã thành công. Không dùng thông báo người khác đã đọc làm mốc đọc của bản thân.
+- Dán nhiều ảnh liên tiếp giữ tệp tạm đến khi gửi/hủy; ảnh từ hộp chọn tệp nhận chú thích. Một lượt gửi tại một thời điểm, hiện tiến độ theo tệp, giữ tệp lỗi để thử lại thủ công.
+- Gọi thoại không khởi tạo camera hoặc bộ giải mã video. Camera chỉ bật/tắt trong cuộc gọi video và không đổi loại cuộc gọi khi tắt.
+- Tải danh sách sticker thực từ Zalo, cache có hạn dùng, sửa kẹt trạng thái tải lỗi và bỏ kết quả tìm kiếm cũ. Sticker vẫn hiển thị ảnh tĩnh.
+- Giới hạn 24 tác vụ ảnh chờ, 3 lượt tải/giải mã, thu sticker về 256px; hàng đợi gói video giảm từ 120 còn 8. Các giới hạn này không phải giới hạn tổng RAM ứng dụng.
+
+Tham khảo API đọc từ [mã nguồn upstream](https://github.com/ctdoteam1110/ctdozlite/blob/main/src/chat.rs) và xử lý clearUnreads trong [unread.rs](https://github.com/ctdoteam1110/ctdozlite/blob/main/src/unread.rs). Cần đối chiếu thiết bị thật để xác nhận đồng bộ Android, gửi album và cuộc gọi đầu cuối.
 
 ## Bản 0.2.1 — tệp, album, thông báo và đọc tài liệu
 

@@ -36,3 +36,4 @@ pub mod nicknames;
 pub mod attachment_events;
 pub mod document_preview;
 pub mod mute;
+pub mod read_sync;

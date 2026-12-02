@@ -1044,7 +1044,7 @@ impl ZaloGuiApp {
                     self.sticker_textures.retain(|key,_|!key.starts_with("video_"));
                     if self.selected_thread_index != idx {
                         self.send_error = None;
-                        self.pending_clipboard_files.clear();self.pending_clipboard_image=None;self.clipboard_temp=None;
+                        self.pending_clipboard_files.clear();self.staged_temps.clear();self.pending_clipboard_image=None;self.clipboard_temp=None;
                         self.replying_to = None;
                         self.filter_starred_only = false;
                     }
@@ -2791,7 +2791,7 @@ impl ZaloGuiApp {
                     }
                     if !self.pending_clipboard_files.is_empty() {
                         if render_clipboard_files(ui,pal,&self.pending_clipboard_files)||ui.input(|i|i.key_pressed(Key::Escape)) {
-                            self.pending_clipboard_files.clear();if self.pending_clipboard_image.is_none(){self.pending_clipboard_thread=None;}
+                            self.pending_clipboard_files.clear();self.staged_temps.clear();if self.pending_clipboard_image.is_none(){self.pending_clipboard_thread=None;}
                         }
                     }
                     if let Some((_,w,h,texture))=self.pending_clipboard_image.as_ref() {
@@ -3088,9 +3088,10 @@ impl ZaloGuiApp {
                                                 });
                                             }
                                         } else if (send_clicked || enter_pressed)
+                                            && !self.attachment_sending
                                             && (self.pending_clipboard_image.is_some()||!self.pending_clipboard_files.is_empty()) {
-                                            let mut files:Vec<crate::clipboard::Attachment>=self.pending_clipboard_files.drain(..).map(|path|crate::clipboard::Attachment {path,temporary:None}).collect();
-                                            let caption = if let Some((path,_,_,_))=self.pending_clipboard_image.take() {
+                                            let mut files:Vec<crate::clipboard::Attachment>=self.pending_clipboard_files.drain(..).map(|path|{let temporary=self.staged_temps.remove(&path);crate::clipboard::Attachment {path,temporary}}).collect();
+                                            let mut caption = if let Some((path,_,_,_))=self.pending_clipboard_image.take() {
                                                 files.insert(0,crate::clipboard::Attachment {path,temporary:self.clipboard_temp.take()});
                                                 std::mem::take(&mut self.input_message).trim().to_owned()
                                             } else {
@@ -3098,9 +3099,13 @@ impl ZaloGuiApp {
                                                 // Keep the draft available for a separate message.
                                                 String::new()
                                             };
+                                            if caption.is_empty()&&files.iter().any(|f|f.path.extension().and_then(|e|e.to_str()).is_some_and(|e|matches!(e.to_ascii_lowercase().as_str(),"png"|"jpg"|"jpeg"|"webp"|"bmp"))){
+                                                caption=std::mem::take(&mut self.input_message).trim().to_owned();
+                                            }
+                                            self.attachment_sending=true;
                                             self.dismissed_sticker_suggest_for.clear();self.composer_sticker_selected=None;response.request_focus();
                                             if let Some(tx)=WORKER_TX.get(){let _=tx.send(WorkerCmd::SendClipboardAttachments {to_id:thread_id.clone(),is_group,caption,files});}
-                                        } else if (send_clicked || enter_pressed) && can_send {
+                                        } else if (send_clicked || enter_pressed) && can_send && self.pending_clipboard_image.is_none() && self.pending_clipboard_files.is_empty() {
                                             let text = self.input_message.trim().to_string();
                                             self.input_message.clear();
                                             self.dismissed_sticker_suggest_for.clear();

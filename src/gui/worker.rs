@@ -1,6 +1,7 @@
 use super::*;
 
 pub enum WorkerCmd {
+    MarkSeen{id:String,is_group:bool,msg:String},
     RefreshMute,
     SetMute{id:String,is_group:bool,muted:bool},
     PreviewDocument {id:u64,url:String,ext:String},
@@ -255,6 +256,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: Sender<GuiEvent>, e
                                     .await
                                     {
                                         Ok(Some(ev)) => {
+                                            if let Some(login)=&s_snap.login{crate::read_sync::capture(&login.uin,&ev.payload);}
                                             if matches!(ev.cmd,590..=592)||ev.is_voip_ish(){let _=phone_bus.send(ev.clone());}
                                             let data_node = ev
                                                 .payload
@@ -367,6 +369,14 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: Sender<GuiEvent>, e
                         }
                     };
                     match cmd {
+                        WorkerCmd::MarkSeen{id,is_group,msg}=>{
+                            let s=session.lock().await.clone();let tx=gui_tx.clone();let ctx=egui_ctx.clone();
+                            tokio::spawn(async move{
+                                let owner=s.login.as_ref().map(|l|l.uin.clone()).unwrap_or_default();
+                                let ok=crate::read_sync::send(&s,&id,is_group,&msg).await.is_ok();
+                                let _=tx.send(GuiEvent::SeenResult{owner,id,msg,ok});ctx.request_repaint();
+                            });
+                        }
                         cmd @ (WorkerCmd::RefreshMute|WorkerCmd::SetMute{..})=>{
                             let s=session.lock().await.clone();
                             let Some(owner)=s.login.as_ref().map(|l|l.uin.clone()) else{continue;};
@@ -418,9 +428,15 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: Sender<GuiEvent>, e
                             });
                         }
                         WorkerCmd::SendClipboardAttachments {to_id,is_group,caption,files} => {
+                            static SENDING:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
+                            let Some(guard)=memory::WorkGuard::claim(&SENDING)else{
+                                let _=gui_tx.send(GuiEvent::AttachmentBatchFailed{thread_id:to_id,caption,files});
+                                let _=gui_tx.send(GuiEvent::StatusUpdate("Đang gửi tệp; hãy chờ lượt hiện tại hoàn tất.".into()));continue;
+                            };
                             let shared=session.clone();let tx=gui_tx.clone();let ctx=egui_ctx.clone();
                             let _=tx.send(GuiEvent::AttachmentUploading);ctx.request_repaint();
                             tokio::spawn(async move {
+                                let _guard=guard;
                                 let s=shared.lock().await.clone();
                                 let is_photo=|f:&crate::clipboard::Attachment|f.path.extension().and_then(|e|e.to_str()).is_some_and(|e|matches!(e.to_ascii_lowercase().as_str(),"png"|"jpg"|"jpeg"|"webp"|"bmp"));
                                 let total=files.iter().filter(|f|is_photo(f)).count();
@@ -428,9 +444,13 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: Sender<GuiEvent>, e
                                 let mut photo_index=0;
                                 let mut files=files;
                                 if total>=2{files.sort_by_key(|f|!is_photo(f));}
+                                let batch_total=files.len();
+                                let mut batch_index=0;
                                 let mut files = files.into_iter();
                                 let mut caption = caption;
                                 while let Some(file) = files.next() {
+                                    batch_index+=1;
+                                    let _=tx.send(GuiEvent::StatusUpdate(format!("Đang gửi tệp {batch_index}/{batch_total}…")));ctx.request_repaint();
                                     let album=if total>=2 && is_photo(&file){let i=photo_index;photo_index+=1;Some((album_id.as_str(),i,total))}else{None};
                                     let result=crate::chat::send_attachment_album(&s,&to_id,is_group,&file.path,&caption,album).await;
                                     match result {
@@ -455,6 +475,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: Sender<GuiEvent>, e
                                     }
                                     ctx.request_repaint();
                                 }
+                                let _=tx.send(GuiEvent::AttachmentBatchDone);ctx.request_repaint();
                             });
                         }
 
@@ -1243,10 +1264,15 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: Sender<GuiEvent>, e
                         }
                         WorkerCmd::FetchStickerImage { key, url } => {
                             let slots=image_slots.clone();
+                            static QUEUED:std::sync::OnceLock<std::sync::Arc<tokio::sync::Semaphore>>=std::sync::OnceLock::new();
+                            let Ok(admission)=QUEUED.get_or_init(||std::sync::Arc::new(tokio::sync::Semaphore::new(24))).clone().try_acquire_owned()else{
+                                let _=gui_tx.send(GuiEvent::ImageFailed{key});egui_ctx.request_repaint();continue;
+                            };
                             let session_clone = session.clone();
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
                             tokio::spawn(async move {
+                                let _admission=admission;
                                 // Hold admission through GUI consumption, bounding queued decoded pixels too.
                                 let Ok(permit)=slots.acquire_owned().await else {return;};
                                 let cache_dir = std::path::Path::new("stickers_cache");
@@ -1263,7 +1289,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: Sender<GuiEvent>, e
                                     std::fs::read(&url).ok()
                                 } else {
                                     let client = { session_clone.lock().await.clone().http };
-                                    let request=if private_media || is_avatar {crate::inline_video::media_response(&client,&url).await} else {client.get(&url).send().await.map_err(anyhow::Error::from)};
+                                    let request=crate::inline_video::media_response(&client,&url).await;
                                     if let Ok(resp) = request {
                                         if resp.status().is_success() {
                                             if let Ok(b) = crate::inline_video::read_image_bytes(resp).await {
@@ -1282,9 +1308,11 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: Sender<GuiEvent>, e
                                 };
 
                                 if let Some(bytes) = bytes_opt {
-                                    if let Ok(dyn_img) = crate::inline_video::decode_image(&bytes) {
+                                    let cache_path=cache_path.clone();let key_decode=key.clone();
+                                    let decoded=tokio::task::spawn_blocking(move||->anyhow::Result<egui::ColorImage>{
+                                        let dyn_img=crate::inline_video::decode_image(&bytes)?;
                                         if !private_media { let _=std::fs::write(&cache_path,&bytes); }
-                                        let dyn_img=if private_media && !key.starts_with("thumb_hd_") {dyn_img.thumbnail(640,640)} else {dyn_img};
+                                        let dyn_img=if private_media && !key_decode.starts_with("thumb_hd_") {dyn_img.thumbnail(640,640)} else if key_decode.starts_with("stk_"){dyn_img.thumbnail(256,256)}else {dyn_img};
                                         let rgba=if is_avatar {crate::avatar::prepare_avatar(&dyn_img)}else{dyn_img.to_rgba8()};
                                         let size =
                                             [rgba.width() as usize, rgba.height() as usize];
@@ -1293,6 +1321,9 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: Sender<GuiEvent>, e
                                             size,
                                             pixels.as_slice(),
                                         );
+                                        Ok(color_img)
+                                    }).await;
+                                    if let Ok(Ok(color_img))=decoded{
                                         let _ = gui_tx_clone.send(GuiEvent::StickerImageReady {
                                             key,
                                             image: color_img,
@@ -1355,6 +1386,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: Sender<GuiEvent>, e
                                             "gui::fetch_sticker_pack",
                                             &e.to_string(),
                                         );
+                                        let _=gui_tx_clone.send(GuiEvent::StickerPackFailed{cate_id});
                                         let _ = gui_tx_clone.send(GuiEvent::StatusUpdate(format!(
                                             "Không tải được bộ nhãn \"{name}\": {e}"
                                         )));

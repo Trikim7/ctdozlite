@@ -2358,6 +2358,7 @@ impl CallBridge {
                         let s_snap = session.lock().await.clone();
                         let guard = active_call.lock().await;
                         if let Some(ref st) = *guard {
+                            let is_on_cam=is_on_cam&&st.is_video;
                             if let Some(media) = &st.media {
                                 media.set_mic_muted(!is_on_mic);
                                 media.set_cam_enabled(is_on_cam);

@@ -1184,8 +1184,11 @@ impl ZaloGuiApp {
                         } else {
                             ui.vertical_centered(|ui| {
                                 ui.add_space(36.0);
-                                ui.spinner();
-                                ui.label("Đang tải bộ nhãn dán từ máy chủ Zalo…");
+                                if self.loading_sticker_packs.contains(&cid){ui.spinner();ui.label("Đang tải bộ nhãn dán từ máy chủ Zalo…");}
+                                else if ui.button("Tải lại bộ nhãn dán").clicked(){
+                                    self.loading_sticker_packs.insert(cid);
+                                    if let Some(tx)=WORKER_TX.get(){let _=tx.send(WorkerCmd::FetchStickerPack{cate_id:cid,name:format!("Bộ {cid}")});}
+                                }
                             });
                         }
                     }

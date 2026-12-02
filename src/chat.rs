@@ -1492,7 +1492,8 @@ pub async fn fetch_sticker_store_packs(s: &Session) -> Result<Vec<StickerPackInf
     let cache_dir = std::path::Path::new("stickers_cache");
     let _ = std::fs::create_dir_all(cache_dir);
     let cache_path = cache_dir.join("store_packs.json");
-    if let Ok(raw_cache) = std::fs::read_to_string(&cache_path) {
+    let fresh=std::fs::metadata(&cache_path).ok().and_then(|m|m.modified().ok()).and_then(|t|t.elapsed().ok()).is_some_and(|age|age<std::time::Duration::from_secs(86400));
+    if let Ok(raw_cache) = if fresh {std::fs::read_to_string(&cache_path)} else {Err(std::io::Error::other("stale"))} {
         if let Ok(cached) = serde_json::from_str::<Vec<StickerPackInfo>>(&raw_cache) {
             if cached.len() >= 20 {
                 return Ok(cached);
@@ -1622,7 +1623,8 @@ pub async fn fetch_sticker_pack_items(
     let cache_dir = std::path::Path::new("stickers_cache");
     let _ = std::fs::create_dir_all(cache_dir);
     let cache_path = cache_dir.join(format!("pack_{cate_id}.json"));
-    if let Ok(raw_cache) = std::fs::read_to_string(&cache_path) {
+    let fresh=std::fs::metadata(&cache_path).ok().and_then(|m|m.modified().ok()).and_then(|t|t.elapsed().ok()).is_some_and(|age|age<std::time::Duration::from_secs(86400));
+    if let Ok(raw_cache) = if fresh {std::fs::read_to_string(&cache_path)}else{Err(std::io::Error::other("stale"))} {
         if let Ok(cached) = serde_json::from_str::<Vec<StickerItem>>(&raw_cache) {
             if !cached.is_empty() {
                 return Ok(cached);
@@ -1657,12 +1659,12 @@ pub async fn fetch_sticker_pack_items(
         let Some(sid) = it
             .get("id")
             .or_else(|| it.get("stickerId"))
-            .and_then(Value::as_u64)
+            .and_then(|v|v.as_u64().or_else(||v.as_str()?.parse().ok()))
         else {
             continue;
         };
-        let cid = it.get("cateId").and_then(Value::as_u64).unwrap_or(cate_id);
-        let stype = it.get("type").and_then(Value::as_u64).unwrap_or(7) as u32;
+        let cid = it.get("cateId").or_else(||it.get("catId")).and_then(|v|v.as_u64().or_else(||v.as_str()?.parse().ok())).unwrap_or(cate_id);
+        let stype = it.get("type").and_then(|v|v.as_u64().or_else(||v.as_str()?.parse().ok())).unwrap_or(7) as u32;
         items.push(StickerItem {
             sticker_id: sid,
             cate_id: cid,
@@ -2989,6 +2991,7 @@ pub async fn get_chat_from_polling(s: &Session, state: &mut PollState) -> Result
                 }
             }
             state.update_from_response(&dec);
+            if let Some(login)=&s.login{crate::read_sync::capture(&login.uin,&dec);}
             Ok(dec)
         }
         Ok(Err(e)) => Err(e),
