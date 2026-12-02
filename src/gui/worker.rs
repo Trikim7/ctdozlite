@@ -177,6 +177,8 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: Sender<GuiEvent>, e
                 let _=crate::store::persist_threads(&mut store,&snapshot);
             }
             crate::chat::save_threads_cache(&snapshot);
+            drop(snapshot);
+            memory::release_unused_memory();
         }).expect("history writer");
     }
 

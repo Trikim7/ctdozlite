@@ -11,6 +11,7 @@ Bản fork của [ctdoteam1110/ctdozlite](https://github.com/ctdoteam1110/ctdozl
 - Gọi thoại không khởi tạo camera hoặc bộ giải mã video. Camera chỉ bật/tắt trong cuộc gọi video và không đổi loại cuộc gọi khi tắt.
 - Tải danh sách sticker thực từ Zalo, cache có hạn dùng, sửa kẹt trạng thái tải lỗi và bỏ kết quả tìm kiếm cũ. Sticker vẫn hiển thị ảnh tĩnh.
 - Giới hạn 24 tác vụ ảnh chờ, 3 lượt tải/giải mã, thu sticker về 256px; hàng đợi gói video giảm từ 120 còn 8. Các giới hạn này không phải giới hạn tổng RAM ứng dụng.
+- Linux glibc giới hạn số arena qua launcher và trả trang nhớ đã giải phóng sau khi luồng lưu lịch sử hoàn tất, giảm phần RAM giữ lại sau các đợt đồng bộ lớn.
 
 Tham khảo API đọc từ [mã nguồn upstream](https://github.com/ctdoteam1110/ctdozlite/blob/main/src/chat.rs) và xử lý clearUnreads trong [unread.rs](https://github.com/ctdoteam1110/ctdozlite/blob/main/src/unread.rs). Cần đối chiếu thiết bị thật để xác nhận đồng bộ Android, gửi album và cuộc gọi đầu cuối.
 

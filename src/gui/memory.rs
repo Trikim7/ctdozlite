@@ -5,6 +5,16 @@ use std::{
     sync::{Condvar, Mutex},
 };
 
+/// Large encrypted snapshots can leave freed pages in glibc arenas.
+/// Run on the history writer after dropping its snapshot, never in rendering.
+pub(super) fn release_unused_memory(){
+    #[cfg(all(target_os="linux",target_env="gnu"))]
+    unsafe {
+        extern "C" {fn malloc_trim(pad:usize)->std::os::raw::c_int;}
+        malloc_trim(0);
+    }
+}
+
 /// Compare complete small poll batches, including message metadata.
 /// Large batches bypass the cache to avoid keeping a second history snapshot.
 #[derive(Default)]
