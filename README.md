@@ -2,16 +2,20 @@
 
 Bản fork của [ctdoteam1110/ctdozlite](https://github.com/ctdoteam1110/ctdozlite), một Zalo client không chính thức viết bằng Rust với GUI và TUI. Giữ nguyên giấy phép MIT / Apache-2.0 và ghi nhận tác giả gốc.
 
-**Phiên bản mã nguồn của fork: 0.2.3.** Các bản EXE/DEB/DMG từ repository gốc không chứa những sửa đổi dưới đây. Không dùng chúng để đánh giá bản fork.
+**Phiên bản mã nguồn của fork: 0.2.4.** Các bản EXE/DEB/DMG từ repository gốc không chứa những sửa đổi dưới đây. Không dùng chúng để đánh giá bản fork.
+
+## Bản 0.2.4 — gỡ đồng bộ dự phòng V1
+
+Gỡ đường dự phòng Android V1, nút thử V1, bộ đọc snapshot và phụ thuộc OpenSSL trực tiếp. Đồng bộ điện thoại tiếp tục dùng V2; không tự chuyển giao thức. Giữ các cải tiến ổn định khung chat, cache texture, camera và trạng thái đã xem. Chuyển tiếp control qua HTTP polling cho V2 bên cạnh WebSocket.
 
 ## Bản 0.2.3 — ổn định khung chat và đồng bộ Android dự phòng
 
 - Giữ kích thước ảnh/video/sticker và ảnh liên kết ngay từ lúc chờ tải, kể cả khi ảnh tải lỗi. Lưu kích thước media trong lịch sử mã hóa. Khi đọc tin cũ, giữ mốc tin nhắn và vị trí trong vùng nhìn thay vì để cửa sổ 150 tin trượt theo tin mới. Khi đang ở cuối hội thoại, căn lại đáy trong cùng lượt vẽ.
 - Cache ưu tiên giữ ảnh đang hiển thị qua các khung hình, vẫn giữ giới hạn cứng 64 MiB/256 texture. Không tăng ngân sách theo cách bảo vệ texture của upstream.
-- V2 không có phản hồi điện thoại sau 10 giây sẽ dọn phiên V2 rồi thử Android V1. Có nút thử V1 trực tiếp. Khóa RSA chỉ ở RAM; giải mã AES theo khối, giải nén XZ qua Python 3 vào thư mục tạm riêng, SQLite nguồn chỉ mở đọc. Giới hạn tải 256 MiB, giải nén tổng 1 GiB, mỗi DB 256 MiB; lưu lịch sử đích từng lô 200 tin có giao dịch và mã hóa. Báo số dữ liệu chưa ánh xạ thay vì coi là đồng bộ đầy đủ.
+- Đường dự phòng Android V1 từng thử ở bản này đã được gỡ trong 0.2.4 theo yêu cầu người dùng.
 - Camera tắt không phát H.264 thay thế và xóa khung IDR đã giữ. Camera bật nhưng chưa có khung thực cũng không tạo hình giả. Các mẫu H.264 chỉ còn dùng trong kiểm thử.
 
-Tham khảo chọn lọc upstream: [giữ kích thước media](https://github.com/ctdoteam1110/ctdozlite/commit/9e548e1), [cuộn và texture](https://github.com/ctdoteam1110/ctdozlite/commit/a4f9b6b), [camera-off](https://github.com/ctdoteam1110/ctdozlite/commit/c810402), [định dạng Android V1](https://github.com/ctdoteam1110/ctdozlite/blob/74a18d3/src/history_sync.rs). Không nhập toàn bộ refactor upstream.
+Tham khảo chọn lọc upstream: [giữ kích thước media](https://github.com/ctdoteam1110/ctdozlite/commit/9e548e1), [cuộn và texture](https://github.com/ctdoteam1110/ctdozlite/commit/a4f9b6b), [camera-off](https://github.com/ctdoteam1110/ctdozlite/commit/c810402). Không nhập toàn bộ refactor upstream.
 
 ## Bản 0.2.2 — đã xem, gửi tệp và ổn định
 

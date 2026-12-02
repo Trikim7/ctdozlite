@@ -1439,10 +1439,6 @@ impl eframe::App for ZaloGuiApp {
                         self.history_sync_active=true;
                         if let Some(tx)=WORKER_TX.get(){let _=tx.send(WorkerCmd::SyncHistory);}
                     }
-                    if !self.history_sync_active && ui.small_button("Android V1").on_hover_text("Thử trực tiếp giao thức Android V1 khi đồng bộ tự động chưa lấy được lịch sử").clicked(){
-                        self.history_sync_active=true;
-                        if let Some(tx)=WORKER_TX.get(){let _=tx.send(WorkerCmd::SyncPhoneV1);}
-                    }
                 });
             });
         }

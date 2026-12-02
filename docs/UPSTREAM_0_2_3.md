@@ -1,5 +1,7 @@
 # Kiểm tra bản 0.2.3
 
+Lưu ý: Android V1 đã được gỡ hoàn toàn trong 0.2.4 theo yêu cầu người dùng.
+
 Áp dụng chọn lọc từ upstream 74a18d3, không hợp nhất toàn bộ nhánh.
 
 ## Khung chat
@@ -13,13 +15,6 @@
   - Đang bám cuối hội thoại: khi chèn tin mới, offset được căn đúng đáy mới 28305.5, không vẽ lại thừa.
 
 Các con số này là dữ liệu thử tổng hợp, không phải đo mọi hội thoại thật. Không suy ra đảm bảo tuyệt đối cho mọi loại nội dung hoặc môi trường hiển thị.
-
-## Android V1
-
-- Ba kiểm thử offline cho container: payload lớn được giải nén đúng, đường dẫn vượt thư mục bị từ chối, XZ thiếu/hỏng footer bị từ chối.
-- V1 dùng public key phiên và thao tác xác nhận thông thường trên Android. Không tái sử dụng hoặc xuất khóa phiên Zalo.
-- Bản sao tải xuống và SQLite giải nén nằm trong TempDir riêng và được xóa khi tác vụ kết thúc. Tin đã nhập vào kho đích được giữ lại khi dừng.
-- Trường hợp không ánh xạ được hội thoại/người gửi được báo riêng. Chưa xác nhận nhập đầy đủ từ Android thật trong đợt kiểm thử này.
 
 ## Camera
 

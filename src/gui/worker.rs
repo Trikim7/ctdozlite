@@ -17,7 +17,6 @@ pub enum WorkerCmd {
     RefreshThreads,
     SyncHistory,
     SyncPhone,
-    SyncPhoneV1,
     CancelHistory,
     PollMessages {
         known_threads: Vec<(String, String, bool)>,
@@ -327,15 +326,19 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: Sender<GuiEvent>, e
                     let s_ctrl = session.clone();
                     let cps = ctrl_poll_state.clone();
                     let cb = call_bridge.clone();
+                    let phone_bus=phone_events.clone();
                     tokio::spawn(async move {
                         loop {
                             let s_snap = s_ctrl.lock().await.clone();
                             if s_snap.login.is_some() {
                                 let voip_res = {
                                     let mut st = cps.lock().await;
-                                    crate::call::poll_voip_controls(&s_snap, &mut st).await
+                                    crate::call::poll_all_controls(&s_snap, &mut st).await
                                 };
-                                if let Ok(events) = voip_res {
+                                if let Ok((events,payload)) = voip_res {
+                                    if !payload.is_null(){
+                                        let _=phone_bus.send(crate::socket::WsEvent{cmd:crate::socket::CMD_CTRL_PULL_CTRL,sub_cmd:0,version:1,payload});
+                                    }
                                     for ev in events {
                                         cb.handle_control_event(ev);
                                     }
@@ -493,8 +496,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: Sender<GuiEvent>, e
                             let _=gui_tx.send(GuiEvent::HistoryFinished("Đã dừng tải; các tin nhắn đã tải được giữ lại.".into()));
                             egui_ctx.request_repaint();
                         }
-                        mode @ (WorkerCmd::SyncPhone|WorkerCmd::SyncPhoneV1) => {
-                            let direct_v1=matches!(mode,WorkerCmd::SyncPhoneV1);
+                        WorkerCmd::SyncPhone => {
                             if let Some(task)=history_task.take(){task.abort();}
                             if phone_task.as_ref().is_some_and(|task|!task.is_finished()) {continue;}
                             let Some(commands)=socket_commands.lock().await.clone() else {
@@ -507,7 +509,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: Sender<GuiEvent>, e
                                     let event=match update {crate::phone_sync::Update::Status(status)=>GuiEvent::HistoryStatus(status),crate::phone_sync::Update::Threads(threads)=>GuiEvent::HistoryUpdated(threads)};
                                     let _=tx.send(event);ctx.request_repaint();
                                 };
-                                let result=if direct_v1{crate::phone_sync_v1::run(s,rx,cancel_rx,&mut notify).await}else{crate::phone_sync::run(s,commands,rx,cancel_rx,notify).await};
+                                let result=crate::phone_sync::run(s,commands,rx,cancel_rx,notify).await;
                                 let status=result.unwrap_or_else(|error|format!("Đồng bộ Android chưa xong: {error}"));
                                 let _=tx.send(GuiEvent::HistoryFinished(status));ctx.request_repaint();
                             }));
