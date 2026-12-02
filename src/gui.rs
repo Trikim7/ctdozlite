@@ -2088,11 +2088,11 @@ impl ZaloGuiApp {
 
     fn mark_thread_read(&mut self,idx:usize) {
         let Some(t)=self.threads.get(idx) else{return;};
-        if let Some(m)=t.messages.iter().rev().find(|m|!m.is_outgoing&&crate::read_sync::compare(&m.id,"0").is_some_and(|o|o.is_gt())){
+        if let Some(m)=t.messages.iter().rev().find(|m|!m.is_outgoing&&m.receipt.is_some()&&crate::read_sync::compare(&m.id,"0").is_some_and(|o|o.is_gt())){
             let should=self.seen_requests.get(&t.id).is_none_or(|(id,time,ok)|(*id!=m.id||!*ok)&&time.elapsed()>=Duration::from_secs(10));
             if should{
                 self.seen_requests.insert(t.id.clone(),(m.id.clone(),std::time::Instant::now(),false));
-                if let Some(tx)=WORKER_TX.get(){let _=tx.send(WorkerCmd::MarkSeen{id:t.id.clone(),is_group:t.is_group,msg:m.id.clone()});}
+                if let Some(tx)=WORKER_TX.get(){let _=tx.send(WorkerCmd::MarkSeen{id:t.id.clone(),is_group:t.is_group,msg:m.id.clone(),receipt:m.receipt.clone().unwrap()});}
             }
         }
         let latest=t.messages.last().map(|m|m.ts).unwrap_or(0);

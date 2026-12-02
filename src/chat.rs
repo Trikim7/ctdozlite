@@ -9,6 +9,8 @@ use crate::session::{obj, Session};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ChatMessage {
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub receipt:Option<crate::read_sync::Receipt>,
     pub id: String,
     pub sender: String,
     pub text: String,
@@ -270,6 +272,7 @@ pub fn merge_thread_into(
                 existing_msg.reactions = msg.reactions;
             }
             if existing_msg.album.is_none(){existing_msg.album=msg.album;}
+            if msg.receipt.is_some(){existing_msg.receipt=msg.receipt;}
             existing_msg.is_pinned = existing_msg.is_pinned || msg.is_pinned;
             existing_msg.is_starred = existing_msg.is_starred || msg.is_starred;
             if before.id != existing_msg.id { index.insert(i, existing_msg); }
@@ -3441,6 +3444,7 @@ pub(crate) fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
     };
 
     Some(ChatMessage {
+        receipt:crate::read_sync::Receipt::from_wire(it,&msg_type),
         id: msg_id,
         sender: display_sender,
         text: content,

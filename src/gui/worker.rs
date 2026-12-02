@@ -1,7 +1,7 @@
 use super::*;
 
 pub enum WorkerCmd {
-    MarkSeen{id:String,is_group:bool,msg:String},
+    MarkSeen{id:String,is_group:bool,msg:String,receipt:crate::read_sync::Receipt},
     RefreshMute,
     SetMute{id:String,is_group:bool,muted:bool},
     PreviewDocument {id:u64,url:String,ext:String},
@@ -371,11 +371,11 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: Sender<GuiEvent>, e
                         }
                     };
                     match cmd {
-                        WorkerCmd::MarkSeen{id,is_group,msg}=>{
+                        WorkerCmd::MarkSeen{id,is_group,msg,receipt}=>{
                             let s=session.lock().await.clone();let tx=gui_tx.clone();let ctx=egui_ctx.clone();
                             tokio::spawn(async move{
                                 let owner=s.login.as_ref().map(|l|l.uin.clone()).unwrap_or_default();
-                                let ok=crate::read_sync::send(&s,&id,is_group,&msg).await.is_ok();
+                                let ok=crate::read_sync::send(&s,&id,is_group,&msg,&receipt).await.is_ok();
                                 let _=tx.send(GuiEvent::SeenResult{owner,id,msg,ok});ctx.request_repaint();
                             });
                         }
